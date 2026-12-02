@@ -42,6 +42,7 @@ function list(items) {
     el('td', { class: 'actions' }, can('editor') ? el('div', { class: 'row-actions' },
       el('button', { class: 'btn', type: 'button', text: 'Edit', onclick: () => edit(s) }),
       el('button', { class: 'btn', type: 'button', text: 'Seasonal', onclick: () => seasonal(s) }),
+      s.cycle_amounts.length ? null : el('button', { class: 'btn', type: 'button', text: 'Suggest', onclick: () => openSuggest(s) }),
       el('button', { class: 'btn danger', type: 'button', text: 'Delete', onclick: (ev) => {
         if (!arm(ev.currentTarget, 'Delete future rows too?')) return;
         api('DELETE', '/series/' + encodeURIComponent(s.id)).then(load, (e) => say(msg, e.message, 'err')); } })) : null))));
@@ -128,6 +129,77 @@ async function runSeasonal(dry, btn) {
 $('seaDry').addEventListener('click', (e) => runSeasonal(true, e.currentTarget));
 $('seaSave').addEventListener('click', (e) => runSeasonal(false, e.currentTarget));
 
+// Suggest amounts (D-108): the item's payments and amounts worked out from them, each with its forecast effect
+let sug = null;
+function openSuggest(s) {
+  const box = $('suggest'); box.hidden = false; box.dataset.id = s.id;
+  $('sugName').textContent = s.name; $('sugResult').replaceChildren();
+  loadSuggest().then(() => box.scrollIntoView({ block: 'start' }));
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function monthsText(months) {
+  return months.map(([spec, a]) => spec.split('-').map((m) => MONTHS[Number(m) - 1]).join('-') + ' ' + money(a)).join(', ');
+}
+function effectText(e, before) {
+  if (!e) return '';
+  const d = (a, b) => (a === b ? '' : ' (' + (a > b ? '+' : '') + money(a - b) + ')');
+  return 'Lowest ' + money(e.low) + d(e.low, before.low) + ' on ' + longD(e.low_date) + ' · end ' + money(e.end) + d(e.end, before.end) +
+    ' · ' + e.changes + (e.changes === 1 ? ' row changes' : ' rows change');
+}
+async function loadSuggest() {
+  const id = $('suggest').dataset.id;
+  const q = '?months=' + $('sugMonths').value + ($('sugFrom').value ? '&from=' + $('sugFrom').value : '');
+  try {
+    sug = (await api('GET', '/series/' + encodeURIComponent(id) + '/suggest' + q)).suggest;
+  } catch (e) { $('sugBody').replaceChildren(el('p', { class: 'err', text: e.message })); return; }
+  const parts = [];
+  parts.push(el('p', { class: 'small', text: 'Now: ' + (sug.month_amounts.length ? 'seasonal, ' : '') + money(sug.amount) +
+    (sug.month_amounts.length ? ' other months' : '') + '. ' + effectText(sug.before, sug.before).replace(/ · 0 rows change$/, '') }));
+  if (!sug.payments.length) {
+    parts.push(el('div', { class: 'empty', text: 'No payments found since ' + longD(sug.since) + '. Payments are the bank lines this item\'s rows cleared, lines a payee rule sends to it, and card purchases for an item paid with a card.' }));
+    $('sugBody').replaceChildren(...parts); $('sugDry').hidden = $('sugSave').hidden = true; return;
+  }
+  $('sugDry').hidden = $('sugSave').hidden = !can('editor') || !sug.suggestions.length;
+  parts.push(el('h3', { text: 'Suggestions' }));
+  const opts = sug.suggestions.map((x, i) => el('div', { class: 'field wide' }, el('label', {},
+    el('input', { type: 'radio', name: 'sugPick', value: x.id, checked: i === 0 }), ' ', el('strong', { text: x.label + ': ' }),
+    x.amount != null ? el('span', { class: 'num', text: money(x.amount) }) : el('span', { class: 'num', text: monthsText(x.months) })),
+  el('div', { class: 'muted small num', text: effectText(x.effect, sug.before) })));
+  parts.push(el('div', { class: 'form' }, ...opts));
+  if (sug.why_not_seasonal) parts.push(el('p', { class: 'muted small', text: sug.why_not_seasonal }));
+  if (sug.hand_changed.length) {
+    parts.push(el('h3', { text: 'Rows you changed by hand' }), el('p', { class: 'muted small', text: 'These keep their amounts unless you tick them.' }),
+      el('div', { class: 'form' }, ...sug.hand_changed.map((r) => el('div', { class: 'field' }, el('label', {},
+        el('input', { type: 'checkbox', class: 'sugInc', value: r.row_id }), ' ' + r.name + ' ' + longD(r.due) + ' ' + money(r.amount))))));
+  }
+  parts.push(el('h3', { text: 'Payments since ' + longD(sug.since) + ' (' + sug.payments.length + ')' }));
+  parts.push(table(['Date', { t: 'Amount', r: true }, 'From', 'Row it paid'], sug.payments.map((p) => el('tr', {},
+    el('td', { text: longD(p.date) }), el('td', { class: 'r num', text: money(p.amount) }),
+    el('td', { class: 'small', text: (p.source === 'card' ? 'card: ' : '') + p.description }),
+    el('td', { class: 'small', text: p.row_due ? longD(p.row_due) : '(matched by a payee rule)' })))));
+  $('sugBody').replaceChildren(...parts);
+}
+async function runSuggest(dry, btn) {
+  const id = $('suggest').dataset.id;
+  const pick = document.querySelector('input[name="sugPick"]:checked');
+  if (!pick) { say(btn, 'Pick a suggestion first.', 'err'); return; }
+  const body = { choice: pick.value, months_back: Number($('sugMonths').value), from: $('sugFrom').value || null,
+    include: [...document.querySelectorAll('.sugInc:checked')].map((x) => x.value), dry_run: dry };
+  try {
+    const r = await busy(btn, () => api('POST', '/series/' + encodeURIComponent(id) + '/suggest', body), dry ? 'Checking…' : 'Saving…');
+    $('sugResult').replaceChildren(r.changes.length ? table(['Row', { t: 'Was', r: true }, { t: 'Now', r: true }], r.changes.map((c) =>
+      el('tr', {}, el('td', { text: c.name + ' ' + longD(c.due) }), el('td', { class: 'r num', text: money(c.was) }), el('td', { class: 'r num', text: money(c.now) }))))
+      : el('p', { class: 'muted', text: 'No rows change.' }),
+      el('p', { class: 'num', text: 'Lowest balance ' + money(r.low) + ' (was ' + money(r.low_before) + '), end ' + money(r.end) + ' (was ' + money(r.end_before) + ').' }));
+    if (!dry) { say(btn, 'Saved: ' + r.label.toLowerCase() + '.', 'ok'); await load(); await loadSuggest(); }
+  } catch (e) { say(btn, e.message, 'err'); }
+}
+$('sugMonths').addEventListener('change', loadSuggest);
+$('sugFrom').addEventListener('change', loadSuggest);
+$('sugDry').addEventListener('click', (e) => runSuggest(true, e.currentTarget));
+$('sugSave').addEventListener('click', (e) => runSuggest(false, e.currentTarget));
+$('sugClose').addEventListener('click', () => { $('suggest').hidden = true; });
+
 $('genBtn').addEventListener('click', async (ev) => {
   const b = ev.currentTarget;
   try { const r = await busy(b, () => api('POST', '/generate', {}), 'Working…'); say(b, 'Rows generated through ' + longD(r.through) + '.', 'ok'); loadSummary(); }
@@ -143,4 +215,8 @@ async function load() {
   fillDebts(); render(); loadSummary();
 }
 reset();
-load().catch((e) => say(msg, e.message, 'err'));
+load().then(() => {
+  const m = /^#suggest\/(.+)$/.exec(location.hash);
+  const s = m && series.find((x) => x.id === decodeURIComponent(m[1]));
+  if (s && !s.cycle_amounts.length) openSuggest(s);
+}).catch((e) => say(msg, e.message, 'err'));

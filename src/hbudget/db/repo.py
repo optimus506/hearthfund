@@ -7,12 +7,13 @@ values are always parameters.
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from hbudget.core.ledger import generate, horizon_end, regenerate_series
@@ -46,6 +47,7 @@ from hbudget.core.models import (
     Weekend,
 )
 from hbudget.core.recurrence import occurrences
+from hbudget.core.trash import TRASH_DAYS, Trashed
 from hbudget.io import ImportProblem, billsystem
 from hbudget.io.bank import MappingProfile
 
@@ -409,7 +411,8 @@ def _records(budget: Budget) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def _sync(conn: sqlite3.Connection, hid: int, table: str, records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+def _sync(conn: sqlite3.Connection, hid: int, table: str, records: Sequence[Mapping[str, Any]],
+          diff: dict[str, Any] | None = None) -> dict[str, int]:
     """Make the table hold exactly `records` for this household; only changed rows are written."""
     keys, cols = _TABLES[table]
     existing = {tuple(r[k] for k in keys): dict(r) for r in
@@ -435,13 +438,27 @@ def _sync(conn: sqlite3.Connection, hid: int, table: str, records: Sequence[Mapp
     where = ' AND '.join('%s = ?' % k for k in keys)
     for key in gone:
         conn.execute('DELETE FROM %s WHERE household_id = ? AND %s' % (table, where), (hid, *key))  # noqa: S608
+    if diff is not None:
+        changed_keys = [k for k, rec in want.items() if k in existing and any(existing[k][c] != rec[c] for c in cols)]
+        added_keys = [k for k in want if k not in existing]
+        if changed_keys or added_keys or gone:
+            diff[table] = {'before': [{c: existing[k][c] for c in cols} for k in (*changed_keys, *gone)],
+                           'after': [{c: want[k][c] for c in cols} for k in (*changed_keys, *added_keys)],
+                           'added': [list(k) for k in added_keys], 'removed': [list(k) for k in gone]}
     return {'added': added, 'changed': changed, 'removed': len(gone)}
 
 
 def save_budget(conn: sqlite3.Connection, hid: int, budget: Budget, *, user_id: int | None, action: str,
-                row_id: str | None = None, now: datetime | None = None) -> dict[str, dict[str, int]]:
-    """Store the budget (diff-based) and write one audit entry with the counts. Returns the counts per table."""
+                row_id: str | None = None, now: datetime | None = None,
+                undo: str | None = None) -> dict[str, dict[str, int]]:
+    """Store the budget (diff-based) and write one audit entry with the counts. Returns the counts per table.
+
+    With `undo` (a short label such as "Changed Rent Mar 1"), what the save replaced is kept so undo_last can put it
+    back (D-109); last_undo_token then names it. A save that also changes the household's own fields (balance,
+    dates, settings) is not undoable and keeps nothing."""
+    LAST_UNDO.set(None)
     with transaction(conn):
+        old_h = conn.execute('SELECT * FROM households WHERE id = ?', (hid,)).fetchone()
         cur = conn.execute(
             'UPDATE households SET currency = ?, start_balance = ?, as_of = ?, last_reconciled_through = ?, '
             'horizon_mode = ?, horizon_months = ?, horizon_end = ?, settings_json = ?, updated_at = ?, '
@@ -451,10 +468,21 @@ def save_budget(conn: sqlite3.Connection, hid: int, budget: Budget, *, user_id: 
              _iso(budget.horizon.end), _settings_json(budget.settings), _now(now), hid))
         if cur.rowcount != 1:
             raise KeyError(hid)
-        counts = {t: _sync(conn, hid, t, recs) for t, recs in _records(budget).items()}
+        diff: dict[str, Any] | None = {} if undo else None
+        counts = {t: _sync(conn, hid, t, recs, diff) for t, recs in _records(budget).items()}
         detail = {t: c for t, c in counts.items() if any(c.values())}
         audit(conn, household_id=hid, user_id=user_id, action=action, row_id=row_id, detail=detail, now=now)
+        if undo and diff:
+            new_h = conn.execute('SELECT * FROM households WHERE id = ?', (hid,)).fetchone()
+            if all(old_h[c] == new_h[c] for c in _HOUSEHOLD_FIELDS):
+                LAST_UNDO.set(_record_undo(conn, hid, user_id=user_id, action=action, label=undo, diff=diff, now=now))
     return counts
+
+
+_HOUSEHOLD_FIELDS = ('currency', 'start_balance', 'as_of', 'last_reconciled_through', 'horizon_mode', 'horizon_months',
+                     'horizon_end', 'settings_json')
+# the token of the undo the last save_budget in this context kept (None: not undoable)
+LAST_UNDO: ContextVar[str | None] = ContextVar('LAST_UNDO', default=None)
 
 
 class Conflict(RuntimeError):
@@ -471,7 +499,7 @@ def budget_version(conn: sqlite3.Connection, hid: int) -> int:
 
 def edit_budget(conn: sqlite3.Connection, hid: int, fn: Callable[[Budget], Budget], *, user_id: int | None, action: str,
                 row_id: str | None = None, expected_version: int | None = None,
-                now: datetime | None = None) -> tuple[Budget, int]:
+                now: datetime | None = None, undo: Callable[[Budget], str] | None = None) -> tuple[Budget, int]:
     """Load, change and save the budget in one BEGIN IMMEDIATE transaction, so two edits cannot interleave.
 
     `fn` gets the current budget and returns the new one (it may raise; nothing is saved then). With
@@ -483,13 +511,45 @@ def edit_budget(conn: sqlite3.Connection, hid: int, fn: Callable[[Budget], Budge
         if expected_version is not None and expected_version != version:
             raise Conflict('The budget was changed by someone else; reload and try again.')
         new = fn(load_budget(conn, hid))
-        save_budget(conn, hid, new, user_id=user_id, action=action, row_id=row_id, now=now)
+        save_budget(conn, hid, new, user_id=user_id, action=action, row_id=row_id, now=now,
+                    undo=undo(new) if undo else None)
         return new, version + 1
 
 
 def _loads(raw: str) -> list[Any]:
     v = json.loads(raw or '[]')
     return v if isinstance(v, list) else []
+
+
+def series_from(r: Any) -> Series:     # a sqlite3.Row or a series record dict
+    return Series(
+        id=r['id'], name=r['name'], kind=Kind(r['kind']), amount=r['amount'], schedule=_schedule(r['schedule_json']),
+        funded_by=r['funded_by'], status=Status(r['status']), card=r['card'], debt=r['debt'], group=r['grp'],
+        month_amounts=tuple((int(m), int(a)) for m, a in _loads(r['month_amounts_json'])),
+        cycle_amounts=tuple(int(x) for x in _loads(r['cycle_amounts_json'])), active=bool(r['active']),
+        notes=r['notes'], generated_through=_d(r['generated_through']),
+        labels=tuple(str(x) for x in _loads(r['labels_json'])), no_schedule=bool(r['no_schedule']))
+
+
+def rule_from(r: Any) -> PayeeRule:
+    return PayeeRule(
+        id=r['id'], name=r['name'], kind=RuleKind(r['kind']), contains=tuple(_loads(r['contains_json'])),
+        regex=r['regex'], direction=Direction(r['direction']), min_amount=r['min_amount'], max_amount=r['max_amount'],
+        targets=tuple(_loads(r['targets_json'])), card=r['card'], note=r['note'])
+
+
+def account_from(r: Any) -> Account:
+    return Account(
+        id=r['id'], name=r['name'], kind=AccountKind(r['kind']), balance=r['balance'], apr_bp=r['apr_bp'],
+        payment=r['payment'], minimum=r['minimum'], limit=r['credit_limit'], as_of=_d(r['as_of']),
+        promo_ends=_d(r['promo_ends']), apr_after_bp=r['apr_after_bp'], deferred_interest=bool(r['deferred_interest']),
+        is_mortgage=bool(r['is_mortgage']), include_in_payoff=bool(r['include_in_payoff']), notes=r['notes'],
+        history=tuple((date.fromisoformat(d), int(v)) for d, v in _loads(r['history_json'])))
+
+
+def expected_from(r: Any) -> ExpectedItem:
+    return ExpectedItem(id=r['id'], label=r['label'], amount=r['amount'], direction=r['direction'],
+                        date=date.fromisoformat(r['date']), status=r['status'])
 
 
 def load_budget(conn: sqlite3.Connection, hid: int) -> Budget:
@@ -500,30 +560,11 @@ def load_budget(conn: sqlite3.Connection, hid: int) -> Budget:
     def rows(table: str, order: str) -> list[sqlite3.Row]:
         return conn.execute('SELECT * FROM %s WHERE household_id = ? ORDER BY %s' % (table, order),  # noqa: S608
                             (hid,)).fetchall()
-    series = tuple(Series(
-        id=r['id'], name=r['name'], kind=Kind(r['kind']), amount=r['amount'], schedule=_schedule(r['schedule_json']),
-        funded_by=r['funded_by'], status=Status(r['status']), card=r['card'], debt=r['debt'], group=r['grp'],
-        month_amounts=tuple((int(m), int(a)) for m, a in _loads(r['month_amounts_json'])),
-        cycle_amounts=tuple(int(x) for x in _loads(r['cycle_amounts_json'])), active=bool(r['active']),
-        notes=r['notes'], generated_through=_d(r['generated_through']),
-        labels=tuple(str(x) for x in _loads(r['labels_json'])), no_schedule=bool(r['no_schedule']))
-        for r in rows('series', 'position, id'))
+    series = tuple(series_from(r) for r in rows('series', 'position, id'))
     ledger = tuple(row_from(r) for r in rows('ledger_rows', 'order_date, seq, id'))
-    rules = tuple(PayeeRule(
-        id=r['id'], name=r['name'], kind=RuleKind(r['kind']), contains=tuple(_loads(r['contains_json'])),
-        regex=r['regex'], direction=Direction(r['direction']), min_amount=r['min_amount'], max_amount=r['max_amount'],
-        targets=tuple(_loads(r['targets_json'])), card=r['card'], note=r['note'])
-        for r in rows('payee_rules', 'position, id'))
-    accounts = tuple(Account(
-        id=r['id'], name=r['name'], kind=AccountKind(r['kind']), balance=r['balance'], apr_bp=r['apr_bp'],
-        payment=r['payment'], minimum=r['minimum'], limit=r['credit_limit'], as_of=_d(r['as_of']),
-        promo_ends=_d(r['promo_ends']), apr_after_bp=r['apr_after_bp'], deferred_interest=bool(r['deferred_interest']),
-        is_mortgage=bool(r['is_mortgage']), include_in_payoff=bool(r['include_in_payoff']), notes=r['notes'],
-        history=tuple((date.fromisoformat(d), int(v)) for d, v in _loads(r['history_json'])))
-        for r in rows('accounts', 'position, id'))
-    expected = tuple(ExpectedItem(id=r['id'], label=r['label'], amount=r['amount'], direction=r['direction'],
-                                  date=date.fromisoformat(r['date']), status=r['status'])
-                     for r in rows('expected_items', 'position, id'))
+    rules = tuple(rule_from(r) for r in rows('payee_rules', 'position, id'))
+    accounts = tuple(account_from(r) for r in rows('accounts', 'position, id'))
+    expected = tuple(expected_from(r) for r in rows('expected_items', 'position, id'))
     categories = tuple(CardCategory(
         name=r['name'], keywords=tuple(_loads(r['keywords_json'])),
         bank_categories=tuple(_loads(r['bank_categories_json'])),
@@ -1133,6 +1174,12 @@ def save_reconciliation(conn: sqlite3.Connection, hid: int, *, rec_id: str, by_u
                       report_md))
 
 
+def set_reconciliation_result(conn: sqlite3.Connection, hid: int, rec_id: str, result: Mapping[str, Any]) -> None:
+    with transaction(conn):
+        conn.execute('UPDATE reconciliations SET result_json = ? WHERE household_id = ? AND id = ?',
+                     (_j(dict(result)), hid, rec_id))
+
+
 def delete_reconciliation(conn: sqlite3.Connection, hid: int, rec_id: str) -> None:
     with transaction(conn):
         conn.execute('DELETE FROM reconciliations WHERE household_id = ? AND id = ?', (hid, rec_id))
@@ -1152,6 +1199,151 @@ def list_reconciliations(conn: sqlite3.Connection, hid: int) -> list[Reconciliat
     rows = conn.execute('SELECT * FROM reconciliations WHERE household_id = ? ORDER BY at DESC, rowid DESC',
                         (hid,)).fetchall()
     return [_reconciliation(r) for r in rows]
+
+
+# ---------------------------------------------------------------- trash (D-109)
+@dataclass(frozen=True, slots=True)
+class TrashEntry:
+    id: str
+    kind: str
+    name: str
+    deleted_at: str
+    deleted_on: date
+    by_user: str | None
+    item: Trashed
+
+
+def trash_payload(t: Trashed) -> dict[str, Any]:
+    """A trashed thing as plain values: its records as the tables keep them."""
+    return {'kind': t.kind, 'name': t.name, 'position': t.position,
+            'series': _series_rec(t.series, t.position) if t.series else None,
+            'rows': [_row_rec(r) for r in t.rows], 'detached': list(t.detached), 'funded': list(t.funded),
+            'expected': _expected_rec(t.expected, t.position) if t.expected else None,
+            'rule': _rule_rec(t.rule, t.position) if t.rule else None,
+            'account': _account_rec(t.account, t.position) if t.account else None}
+
+
+def trashed_from(p: Mapping[str, Any]) -> Trashed:
+    return Trashed(kind=p['kind'], name=p['name'], position=int(p['position']),
+                   series=series_from(p['series']) if p.get('series') else None,
+                   rows=tuple(row_from(r) for r in p.get('rows') or ()), detached=tuple(p.get('detached') or ()),
+                   funded=tuple(p.get('funded') or ()),
+                   expected=expected_from(p['expected']) if p.get('expected') else None,
+                   rule=rule_from(p['rule']) if p.get('rule') else None,
+                   account=account_from(p['account']) if p.get('account') else None)
+
+
+def add_trash(conn: sqlite3.Connection, hid: int, item: Trashed, *, deleted_on: date, by_user: str | None,
+              now: datetime | None = None) -> str:
+    tid = 'trash-' + secrets.token_hex(6)
+    with transaction(conn):
+        conn.execute('INSERT INTO trash (household_id, id, kind, name, deleted_at, deleted_on, by_user, payload_json) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?)', (hid, tid, item.kind, item.name, _now(now),
+                                                         deleted_on.isoformat(), by_user, _j(trash_payload(item))))
+    return tid
+
+
+def _trash(r: sqlite3.Row) -> TrashEntry:
+    return TrashEntry(r['id'], r['kind'], r['name'], r['deleted_at'], date.fromisoformat(r['deleted_on']),
+                      r['by_user'], trashed_from(json.loads(r['payload_json'])))
+
+
+def list_trash(conn: sqlite3.Connection, hid: int) -> list[TrashEntry]:
+    """Newest first."""
+    return [_trash(r) for r in conn.execute('SELECT * FROM trash WHERE household_id = ? ORDER BY deleted_at DESC, '
+                                            'rowid DESC', (hid,))]
+
+
+def get_trash(conn: sqlite3.Connection, hid: int, trash_id: str) -> TrashEntry | None:
+    r = conn.execute('SELECT * FROM trash WHERE household_id = ? AND id = ?', (hid, trash_id)).fetchone()
+    return _trash(r) if r else None
+
+
+def delete_trash(conn: sqlite3.Connection, hid: int, trash_id: str | None = None) -> int:
+    """Delete one entry for good, or all of them with trash_id None."""
+    with transaction(conn):
+        if trash_id is None:
+            return conn.execute('DELETE FROM trash WHERE household_id = ?', (hid,)).rowcount
+        return conn.execute('DELETE FROM trash WHERE household_id = ? AND id = ?', (hid, trash_id)).rowcount
+
+
+def purge_trash(conn: sqlite3.Connection, hid: int, *, today: date, days: int = TRASH_DAYS) -> int:
+    """Delete for good what was deleted more than `days` days ago."""
+    with transaction(conn):
+        return conn.execute('DELETE FROM trash WHERE household_id = ? AND deleted_on < ?',
+                            (hid, (today - timedelta(days=days)).isoformat())).rowcount
+
+
+def trash_rows(conn: sqlite3.Connection, hid: int) -> list[dict[str, Any]]:
+    """The trash as plain values, for the backup."""
+    return [{'id': r['id'], 'kind': r['kind'], 'name': r['name'], 'deleted_at': r['deleted_at'],
+             'deleted_on': r['deleted_on'], 'by_user': r['by_user'], 'payload': json.loads(r['payload_json'])}
+            for r in conn.execute('SELECT * FROM trash WHERE household_id = ? ORDER BY rowid', (hid,))]
+
+
+def put_trash_rows(conn: sqlite3.Connection, hid: int, items: Iterable[Mapping[str, Any]]) -> None:
+    """Restore a backup's trash (after its tables were cleared)."""
+    with transaction(conn):
+        for x in items:
+            trashed_from(x['payload'])          # refuses a payload that cannot be read back
+            conn.execute('INSERT OR REPLACE INTO trash (household_id, id, kind, name, deleted_at, deleted_on, by_user, '
+                         'payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                         (hid, str(x['id']), str(x['kind']), str(x['name']), str(x['deleted_at']),
+                          date.fromisoformat(str(x['deleted_on'])).isoformat(), x.get('by_user'), _j(x['payload'])))
+
+
+# ---------------------------------------------------------------- undo the last change (D-109)
+class UndoRefused(ValueError):
+    """Nothing to undo, or the records changed since."""
+
+
+def _record_undo(conn: sqlite3.Connection, hid: int, *, user_id: int | None, action: str, label: str,
+                 diff: Mapping[str, Mapping[str, Any]], now: datetime | None) -> str:
+    token = secrets.token_hex(8)
+    conn.execute('INSERT OR REPLACE INTO undo_last (household_id, token, user_id, action, label, at, payload_json) '
+                 'VALUES (?, ?, ?, ?, ?, ?, ?)', (hid, token, user_id, action, label, _now(now), _j(diff)))
+    return token
+
+
+def undo_last(conn: sqlite3.Connection, hid: int, *, token: str, user_id: int | None,
+              now: datetime | None = None) -> str:
+    """Put back what the last undoable change replaced, if `token` names it, the same person asks, and every record
+    it wrote is still as it left it. Returns its label."""
+    with transaction(conn, immediate=True):
+        u = conn.execute('SELECT * FROM undo_last WHERE household_id = ?', (hid,)).fetchone()
+        if u is None or u['token'] != token:
+            raise UndoRefused('There is nothing to undo: a later change took its place.')
+        if u['user_id'] != user_id:
+            raise UndoRefused('Only the person who made the change can undo it.')
+        diff = json.loads(u['payload_json'])
+        for table, d in diff.items():
+            keys, cols = _TABLES[table]
+            where = ' AND '.join('%s = ?' % k for k in keys)
+            for rec in d['after']:
+                cur = conn.execute('SELECT * FROM %s WHERE household_id = ? AND %s' % (table, where),  # noqa: S608
+                                   (hid, *(rec[k] for k in keys))).fetchone()
+                if cur is None or any(cur[c] != rec[c] for c in cols):
+                    raise UndoRefused('It changed again since, so it cannot be undone here.')
+            for key in d['removed']:
+                if conn.execute('SELECT 1 FROM %s WHERE household_id = ? AND %s' % (table, where),  # noqa: S608
+                                (hid, *key)).fetchone():
+                    raise UndoRefused('It changed again since, so it cannot be undone here.')
+        for table, d in diff.items():
+            keys, cols = _TABLES[table]
+            where = ' AND '.join('%s = ?' % k for k in keys)
+            for key in d['added']:
+                conn.execute('DELETE FROM %s WHERE household_id = ? AND %s' % (table, where), (hid, *key))  # noqa: S608
+            placeholders = ', '.join('?' for _ in range(len(cols) + 1))
+            updates = ', '.join('%s = excluded.%s' % (c, c) for c in cols if c not in keys)
+            upsert = ('INSERT INTO %s (household_id, %s) VALUES (%s) ON CONFLICT (household_id, %s) '  # noqa: S608
+                      'DO UPDATE SET %s' % (table, ', '.join(cols), placeholders, ', '.join(keys), updates))
+            for rec in d['before']:
+                conn.execute(upsert, (hid, *(rec[c] for c in cols)))
+        conn.execute('UPDATE households SET updated_at = ?, version = version + 1 WHERE id = ?', (_now(now), hid))
+        conn.execute('DELETE FROM undo_last WHERE household_id = ?', (hid,))
+        audit(conn, household_id=hid, user_id=user_id, action='undo', detail={'of': u['action'], 'what': u['label']},
+              now=now)
+        return str(u['label'])
 
 
 # ---------------------------------------------------------------- mapping profiles (PK household_id, id)
@@ -1220,7 +1412,8 @@ def load_extras(conn: sqlite3.Connection, hid: int) -> billsystem.BackupExtras:
     return billsystem.BackupExtras(
         bank_txns=tuple(bank), upload_links=tuple(links), card_txns=tuple(cards), uploads=tuple(uploads),
         reconciliations=tuple(recs), mapping_profiles=tuple(list_profiles(conn, hid)), notes=load_notes(conn, hid),
-        audit=tuple(entries), members=tuple((x.username, x.role) for x in list_members(conn, hid)))
+        audit=tuple(entries), members=tuple((x.username, x.role) for x in list_members(conn, hid)),
+        trash=tuple(trash_rows(conn, hid)))
 
 
 def _audit_keys(conn: sqlite3.Connection, hid: int) -> set[tuple[Any, ...]]:
@@ -1267,6 +1460,10 @@ def save_extras(conn: sqlite3.Connection, hid: int, extras: billsystem.BackupExt
                           r.get('report') or ''))
         for p in extras.mapping_profiles:
             save_profile(conn, hid, p)
+        try:
+            put_trash_rows(conn, hid, extras.trash)
+        except (KeyError, TypeError, ValueError) as e:
+            raise ImportProblem('The backup\'s trash cannot be read (%s).' % e) from None
         conn.execute('UPDATE households SET notes = ? WHERE id = ?', (extras.notes, hid))
         # The audit log survives a wipe, so a backup restored into the same household finds its own entries
         # still there: those are skipped (same time, action, row and detail) instead of being duplicated.
@@ -1283,7 +1480,8 @@ def save_extras(conn: sqlite3.Connection, hid: int, extras: billsystem.BackupExt
 
 # ---------------------------------------------------------------- wipe, backup, import
 _WIPE = ('ledger_rows', 'series', 'payee_rules', 'accounts', 'expected_items', 'card_categories', 'flow_groups',
-         'upload_txns', 'card_upload_txns', 'uploads', 'bank_txns', 'card_txns', 'mapping_profiles', 'reconciliations')
+         'upload_txns', 'card_upload_txns', 'uploads', 'bank_txns', 'card_txns', 'mapping_profiles', 'reconciliations',
+         'trash', 'undo_last')
 
 
 def wipe_household(conn: sqlite3.Connection, hid: int, *, user_id: int | None = None, today: date | None = None,

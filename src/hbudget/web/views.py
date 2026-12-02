@@ -1,6 +1,7 @@
 """Core objects -> JSON for the API. Money stays integer cents; dates are ISO strings."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -38,6 +39,7 @@ from hbudget.core.recap import Recap
 from hbudget.core.recap import Totals as RecapTotals
 from hbudget.core.reconcile import Prepared, ReconcileResult, assignable
 from hbudget.core.subscriptions import Recurring, RecurringSummary
+from hbudget.core.suggest import Drift, Effect, Suggestions
 
 J = dict[str, Any]
 
@@ -255,9 +257,30 @@ def flow(f: Flow) -> J:
                                      'short': short // n, 'pay': f.pay // n}}}
 
 
-def checkup(c: CheckUp, budget: Budget) -> J:
+def _effect(e: Effect | None) -> J | None:
+    return None if e is None else {'low': e.low, 'low_date': iso(e.low_date), 'end': e.end, 'changes': e.changes}
+
+
+def suggestions(s: Suggestions) -> J:
+    """core.suggest.Suggestions for the page and the API (D-108). Amounts are magnitudes."""
+    return {'series_id': s.series_id, 'name': s.name, 'kind': str(s.kind), 'amount': s.amount,
+            'month_amounts': [[m, a] for m, a in s.month_amounts], 'since': iso(s.since), 'through': iso(s.through),
+            'payments': [{'date': iso(p.on), 'amount': p.amount, 'source': p.source, 'description': p.description,
+                          'row_id': p.row_id, 'row_due': iso(p.row_due)} for p in s.payments],
+            'periods': [[iso(d), v] for d, v in s.periods],
+            'suggestions': [{'id': x.id, 'kind': x.kind, 'label': x.label, 'amount': x.amount,
+                             'months': [[k, v] for k, v in x.months], 'effect': _effect(x.effect)}
+                            for x in s.suggestions],
+            'hand_changed': [{'row_id': r.id, 'name': r.name, 'due': iso(r.due_date), 'amount': abs(r.amount)}
+                             for r in s.hand_changed],
+            'before': _effect(s.before), 'why_not_seasonal': s.why_not_seasonal}
+
+
+def checkup(c: CheckUp, budget: Budget, drift: Sequence[Drift] = ()) -> J:
     caps = {x.id: x for x in budget.settings.alerts.caps}   # core.checkup keys cap_weeks by cap id
-    return {'since': iso(c.since), 'through': iso(c.through), 'transactions': c.transactions,
+    return {'drift': [{'series_id': d.series_id, 'name': d.name, 'row_amount': d.row_amount, 'typical': d.typical,
+                       'count': d.count} for d in drift],
+            'since': iso(c.since), 'through': iso(c.through), 'transactions': c.transactions,
             'bills': [{'rule_id': b.rule_id, 'name': b.name, 'targets': list(b.targets), 'kind': str(b.kind),
                        'budget': b.budget, 'per': b.per, 'actuals': [[iso(d), v] for d, v in b.actuals],
                        'count': b.count, 'average': b.average,

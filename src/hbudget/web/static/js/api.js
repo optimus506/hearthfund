@@ -20,7 +20,31 @@ export async function api(method, path, body, opts = {}) {
   const isJson = (res.headers.get('content-type') || '').includes('application/json');
   const data = isJson ? await res.json() : null;
   if (!res.ok) throw new ApiError(res.status, (data && data.error) || 'error', (data && data.message) || ('Request failed (' + res.status + ')'));
+  if (method !== 'GET' && res.headers.get('X-Undo-Label')) offerUndo(res.headers);
   return data;
+}
+
+// "Changed Rent, Mar 1 · Undo" for a few seconds after a change the server can undo (D-109). Undo asks the
+// server to put it back (or restores a deleted item from the Trash), then reloads the page.
+const UNDO_MS = 10000;
+let undoTimer = null;
+function offerUndo(headers) {
+  const label = decodeURIComponent(headers.get('X-Undo-Label') || ''), token = headers.get('X-Undo'), trash = headers.get('X-Undo-Trash');
+  let box = document.getElementById('undoToast');
+  if (!box) { box = el('div', { id: 'undoToast', class: 'toast', role: 'status', 'aria-live': 'polite' }); document.body.append(box); }
+  const btn = el('button', { class: 'btn', type: 'button', text: 'Undo', onclick: async () => {
+    btn.disabled = true;
+    try {
+      if (trash) await api('POST', '/trash/' + encodeURIComponent(trash) + '/restore');
+      else await api('POST', '/undo', { token });
+      location.reload();
+    } catch (e) { box.replaceChildren(el('span', { text: e.message })); }
+  } });
+  box.replaceChildren(el('span', { text: label + (trash ? ' (in the Trash for 30 days)' : '') }), btn,
+    el('button', { class: 'btn link', type: 'button', 'aria-label': 'Close', text: '×', onclick: () => { box.hidden = true; } }));
+  box.hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { box.hidden = true; }, UNDO_MS);
 }
 
 // With two-factor sign-in on, changes that open a way in (a token, a member, a reset) need a current code

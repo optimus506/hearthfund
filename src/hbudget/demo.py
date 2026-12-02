@@ -43,6 +43,7 @@ __all__ = ['START_BALANCE', 'as_of_for', 'demo_budget', 'install']
 
 START_BALANCE = 250000          # $2,500.00 in checking on the as-of date
 HISTORY_DAYS = 91
+ELECTRIC_DAYS = 365             # a year of electric bills, dearer in summer: Suggest amounts has a season (D-108)
 CARD = 'card-a'
 NOTES = ('Demo household: every name and amount here is made up.\n'
          'Try it: Reconcile > Preview on the waiting export, accept the proposals and apply.\n'
@@ -159,18 +160,24 @@ def _variation(i: int, base: int) -> int:
     return base + (0, 1500, -1000, 2500)[i % 4]
 
 
+def _electric(month: int, i: int) -> int:
+    """$210 or so June to September, $130 or so the rest of the year."""
+    return _variation(i, 21000 if 6 <= month <= 9 else 13000)
+
+
 def _history(budget: Budget, start: date, end: date) -> list[tuple[date, int, str]]:
-    """Bank postings (bank sign: + in, - out) for the series' occurrences between start and end, plus card payments
-    and transfers to savings."""
+    """Bank postings (bank sign: + in, - out) for the series' occurrences between start and end (electric from
+    ELECTRIC_DAYS before end), plus card payments and transfers to savings."""
     out: list[tuple[date, int, str]] = []
     payee = {'pay-a': D_PAY_A, 'pay-b': D_PAY_B, 'mortgage': D_MORTGAGE, 'electric': D_ELECTRIC,
              'internet': D_INTERNET, 'car-loan': D_CAR}
     for s in budget.series:
         if s.id not in payee:
             continue
-        sched = replace(s.schedule, start=start)
-        for i, occ in enumerate(occurrences(sched, start, end)):
-            amount = s.amount if s.id != 'electric' else _variation(i, s.amount)
+        first = end - timedelta(days=ELECTRIC_DAYS) if s.id == 'electric' else start
+        sched = replace(s.schedule, start=first)
+        for i, occ in enumerate(occurrences(sched, first, end)):
+            amount = s.amount if s.id != 'electric' else _electric(occ.nominal.month, i)
             out.append((occ.actual, amount if s.kind is Kind.INCOME else -amount, payee[s.id]))
     d = date(start.year, start.month, 20)
     while d <= end:
@@ -256,7 +263,8 @@ def install(conn: sqlite3.Connection, hid: int, *, today: date, user_id: int | N
     with transaction(conn, immediate=True):
         repo.save_budget(conn, hid, budget, user_id=user_id, action='household.demo')
         repo.create_upload(conn, hid, upload_id='demo-history', kind='bank', filename='demo-history.csv',
-                           uploaded_by='demo', rows=len(history), date_from=first, date_to=as_of - timedelta(days=1),
+                           uploaded_by='demo', rows=len(history), date_from=history[-1].posted,
+                           date_to=as_of - timedelta(days=1),
                            latest_balance=START_BALANCE, has_balance=True, status='imported',
                            note='made-up history, already reconciled')
         repo.insert_txns(conn, hid, 'demo-history', history)

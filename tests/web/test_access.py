@@ -27,7 +27,8 @@ ROLES = {
     ('DELETE', '/expected/{item_id}'): 'editor', ('POST', '/expected/{item_id}/status'): 'contributor',
     ('GET', '/series'): 'viewer', ('POST', '/series'): 'editor', ('PUT', '/series/{series_id}'): 'editor',
     ('DELETE', '/series/{series_id}'): 'editor', ('POST', '/series/{series_id}/status'): 'contributor',
-    ('POST', '/series/{series_id}/seasonal'): 'editor', ('POST', '/generate'): 'editor',
+    ('POST', '/series/{series_id}/seasonal'): 'editor', ('GET', '/series/{series_id}/suggest'): 'viewer',
+    ('POST', '/series/{series_id}/suggest'): 'editor', ('POST', '/generate'): 'editor',
     ('GET', '/accounts'): 'viewer', ('POST', '/accounts'): 'editor', ('PUT', '/accounts/{account_id}'): 'editor',
     ('DELETE', '/accounts/{account_id}'): 'editor', ('POST', '/payoff'): 'viewer',
     ('POST', '/accounts/balances'): 'editor', ('PUT', '/accounts/reminder/later'): 'contributor',
@@ -61,6 +62,9 @@ ROLES = {
     ('GET', '/uploads/{upload_id}/removal'): 'editor', ('POST', '/reconcile/preview'): 'editor',
     ('POST', '/reconcile/apply'): 'editor', ('GET', '/reconciliations'): 'viewer',
     ('GET', '/reconciliations/{rec_id}'): 'viewer', ('POST', '/reconciliations/{rec_id}/undo'): 'editor',
+    ('POST', '/reconciliations/{rec_id}/reopen'): 'editor', ('GET', '/trash'): 'viewer',
+    ('POST', '/trash/{trash_id}/restore'): 'editor', ('DELETE', '/trash/{trash_id}'): 'editor',
+    ('POST', '/trash/empty'): 'editor', ('POST', '/undo'): 'contributor',
     ('GET', '/tokens'): 'owner', ('POST', '/tokens'): 'owner', ('DELETE', '/tokens/{token_id}'): 'owner',
 }
 ORDER = ['viewer', 'contributor', 'editor', 'owner']

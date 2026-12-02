@@ -325,3 +325,15 @@ def test_overlapping_seasonal_ranges_are_rejected() -> None:
     errors = bs.check(doc)
     assert any('seasonal.10-3: overlaps another range (month 10)' in e for e in errors)
     assert any(e.startswith('bills[0].seasonal.13:') for e in errors)
+
+
+def test_backup_rule_targets_may_name_rows_or_deleted_items() -> None:
+    """In a backup a target is checked against the rows too, and an unknown one is a warning, not an error;
+    a hand-written file still gets the error (test_semantic_checks)."""
+    doc = _doc(payee_rules=[{'id': 'r', 'name': 'R', 'kind': 'bill', 'contains': ['X'], 'targets': ['gone']}])
+    assert any('payee_rules[0].targets' in e for e in bs.check(doc))
+    doc['backup'] = {}
+    assert not any('targets' in e for e in bs.check(doc))
+    warnings: list[str] = []
+    bs.to_budget(doc, today=date(2029, 1, 1), warnings=warnings)
+    assert any('points at "gone"' in w for w in warnings)

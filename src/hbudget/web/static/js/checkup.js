@@ -11,6 +11,10 @@ const when = (b, d) => (b.per === 'month' ? fmtD(d, { month: 'short', year: 'num
 
 async function render() {
   const { checkup: c } = await api('GET', '/checkup');
+  // a quiet note per item whose last payments all differ from its amount (D-108)
+  $('cuDrift').replaceChildren(...(c.drift || []).map((d) => el('p', { class: 'muted small' },
+    d.name + ' has been about ' + money(d.typical) + ' the last ' + d.count + ' times; the row is ' + money(d.row_amount) + ': ',
+    el('a', { href: 'series#suggest/' + encodeURIComponent(d.series_id), text: 'Suggest amounts' }))));
   if (!c.bills.length) { $('cuTable').replaceChildren(el('div', { class: 'empty', text: 'Upload bank exports and add payee rules to see the check-up.' })); }
   else {
     $('cuRange').textContent = c.transactions + ' bank transactions' + (c.since ? ', ' + shortD(c.since) + ' to ' + shortD(c.through) : '');

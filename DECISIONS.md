@@ -1282,3 +1282,48 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   cycle's rows into ordinary proposals. Letting the rows total more than the payment silently: the checkbook
   would be right and the budget wrong. A date window on what the API accepts: the list on the page is limited
   to keep it short, but an agent may name any open row.
+
+## D-108 Suggested amounts come from the item's own payments; nothing changes until one is chosen (2026-12-02)
+- **Decision:** **Suggest** on Bill setup works out amounts for a recurring item from its payments in a window
+  (12 months by default, 1 to 36). Payments are, each bank line once: lines that cleared or partly paid the
+  item's rows (a line that paid rows of several items is shared by row amount); lines no row points at that a
+  payee rule sends to the item (history from before the app); and, for an item paid with a card, card purchases
+  a payee rule sends to it. They are summed per calendar month for monthly and yearly items and per week for
+  weekly ones, so a bill paid in two parts counts once. Offered: the average of the last 3, 6 and 12 periods
+  (bills rounded up to $5, pay down), for pay the lowest of the last N, seasonal groups when at least 4 months
+  have payments and the dearest month is 40% over the cheapest (neighbouring months join a group while within
+  20% of its average, starting after the biggest jump, so a group may wrap the year end), and the same as last
+  year month by month. Equal amounts are listed once. Each comes with the forecast low and end balance. Using
+  one is a separate, previewed step from a date: a flat amount replaces the item's amount and drops its
+  seasonal amounts; seasonal and last year set the month amounts (months without payments keep the item's
+  amount). Rows changed by hand keep their amounts unless ticked. Over MCP and `/api/v1` it is read only; an
+  agent uses the existing set tools. Check-up notes an active bill or pay whose last 3 periods each differ by
+  more than 10% from what the item says for that month.
+- **Why:** The household set moving amounts (water, power, pay with a cushion) by averaging bank history by
+  hand. The app already has that history.
+- **Alternatives:** Applying a suggestion on its own when payments drift: amounts are a choice (pay is kept low
+  on purpose). Rounding pay up like bills: a forecast that counts on more pay than came in is the risky side.
+  A separate Suggest apply tool over MCP: set_series_amount and set_series_seasonal already have dry runs.
+
+## D-109 Trash for deletes, reopening one reconciled row, and Undo for the last change (2026-12-02)
+- **Decision:** Deleting a recurring item, an expected item, a payee rule or a debt keeps it in a `trash` table
+  for 30 days (the household's days), with what is needed to put it back exactly: a recurring item's records,
+  the rows deleted with it (open, from today, not changed by hand, as before), the ids of the rows it left
+  behind as one-off rows and of the items paid from it. Restore puts it back at its old place and links those
+  rows and items again if they are still unlinked; it is refused while something else has the same id. Entries
+  older than 30 days are hidden at once and deleted at the next delete; the backup carries the Trash as its
+  stored records. A row a past reconciliation cleared against a bank line can be reopened on its own: it goes
+  back to the row kept in that reconciliation's undo data (or is simply opened), the line stays reconciled, the
+  record moves the row out of `cleared` into `reopened`, and the row is taken out of the reconciliation's undo
+  data so its Undo neither restores nor refuses over it. Undo for the last change is recorded by `save_budget`:
+  for routes marked undoable it keeps, per table, the records the save replaced and the ones it wrote, under a
+  token sent in the `X-Undo` header; `POST /undo` puts them back only for the same person and only while every
+  record is still as that save left it. One per household; a save that also changes the household's own fields
+  (balance, dates, settings) keeps none. The page shows the note for any answer with those headers.
+- **Why:** On 11/4 two recurring items were deleted by mistake and one could only be rebuilt by hand; a bonus
+  that cleared the wrong pay row could only be fixed by undoing a whole reconciliation or adding a one-off row.
+- **Alternatives:** A full snapshot of the budget per change: simple but large, and blind to which records
+  changed. Undo by version number alone: any later save (a sync, another person's change elsewhere) would block
+  it, and a write outside `save_budget` would not. Reopening a row by undoing and redoing the reconciliation:
+  the later reconciliations would have to go too. Soft-delete flags on each table: every query would need to
+  skip them.

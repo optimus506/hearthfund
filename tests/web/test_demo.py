@@ -54,6 +54,10 @@ def test_every_tab_has_data_and_the_export_reconciles(app, tmp_path, today):
     assert r.status_code == 200, r.text
     assert r.json()['balance'] == p['latest_balance']
     assert c.api('GET', '/summary').json()['reconciled_through'] == p['through']
+    text = c.get('/api/h/%d/export/backup.yaml' % c.hid).content       # its own backup loads back
+    dry = c.post('/api/h/%d/import/billsystem' % c.hid, files={'file': ('backup.yaml', text)},
+                 data={'mode': 'replace', 'dry_run': '1'}, headers={'X-CSRF-Token': c.csrf})
+    assert dry.status_code == 200, dry.text
 
 
 def test_demo_is_made_up_and_dated_from_today():

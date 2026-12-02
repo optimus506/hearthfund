@@ -31,6 +31,7 @@ SECTIONS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                       ('notes', 'Notes', 'Shared notes for the household'),
                       ('import', 'Import', 'Load a bill system or a workbook'),
                       ('export', 'Export', 'Download your bills, history and a full backup'),
+                      ('trash', 'Trash', 'Deleted items, kept 30 days so they can be brought back'),
                       ('members', 'Members', 'Who can see and change this household'),
                       ('access', 'API access', 'Tokens for other programs and AI agents')]),
 ]

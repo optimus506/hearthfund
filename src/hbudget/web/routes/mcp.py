@@ -402,7 +402,8 @@ TOOLS = [
     Tool('update_rule', 'Change a payee rule', 'Change some fields of a rule; the others keep their values. Needs a '
          'write token.', 'editor', {'rule_id': ID, **RULE}, ('rule_id',),
          lambda c, rule_id, **f: v1.op_update_rule(c, rule_id, f)),
-    Tool('delete_rule', 'Delete a payee rule', 'Delete a rule. Needs a write token.', 'editor', {'rule_id': ID},
+    Tool('delete_rule', 'Delete a payee rule', 'Delete a rule: it goes to the Trash for 30 days (list_trash, '
+         'restore_from_trash). Needs a write token.', 'editor', {'rule_id': ID},
          ('rule_id',), lambda c, rule_id: v1.op_delete_rule(c, rule_id), destructive=True),
     Tool('reorder_rules', 'Reorder payee rules', 'Set the order rules are tried in: every rule id once. Needs a '
          'write token.', 'editor', {'ids': {'type': 'array', 'items': ID, 'maxItems': 500}}, ('ids',),
@@ -418,6 +419,15 @@ TOOLS = [
          ('series_id', 'amount', 'from_date'),
          lambda c, series_id, amount, from_date, expected_amount=None, to_date=None, dry_run=False:
          v1.op_series_amount(c, series_id, amount, from_date, expected_amount, to_date, dry_run)),
+    Tool('suggest_series_amounts', 'Suggest amounts', 'A recurring item\'s payments over the last `months_back` '
+         'months (default 12): rows it cleared, bank lines its payee rules match, and card purchases for an item paid '
+         'with a card. Then suggested amounts, each with the forecast low and end balance if used from today: '
+         'averages of the last 3, 6 and 12 payments (bills rounded up to $5, pay down), for pay the lowest deposit, '
+         'seasonal amounts by month group when the months differ enough, and the same as last year month by month. '
+         'Read only: show them to the person and use one with set_series_amount or set_series_seasonal (their '
+         'dry_run first). `hand_changed` lists rows changed by hand, which set_series_amount leaves alone.', 'viewer',
+         {'series_id': ID, 'months_back': {'type': 'integer', 'minimum': 1, 'maximum': 36}}, ('series_id',),
+         lambda c, series_id, months_back=12: v1.op_suggest_amounts(c, series_id, months_back)),
     Tool('set_series_seasonal', 'Seasonal amounts', 'Amounts by month of the year for a recurring item, e.g. '
          '{"7-10": 37500, "11": 30000, "12-6": 22500}; open rows due on or after `from_date` (default today) in '
          'those months change. `dry_run` shows the changes without saving. Needs a write token.', 'editor',
@@ -465,6 +475,21 @@ TOOLS = [
          'to be reconciled again. Refused when a row it touched or the balance changed since. Needs a write token.',
          'editor', {'rec_id': ID}, ('rec_id',), lambda c, rec_id: v1.op_undo_reconciliation(c, rec_id),
          destructive=True),
+    Tool('reopen_row', 'Reopen one row', 'Open again one row a past reconciliation cleared (a row id from '
+         'get_reconciliation), e.g. when a bank line paid the wrong row. The bank line stays reconciled and the '
+         'checkbook balance does not change; the row is open again as it was before that reconciliation, so the '
+         'forecast counts it, and the record lists the line as paying no budget row. `dry_run` shows the row and the '
+         'forecast low before and after: use it to show the person first. Needs a write token.', 'editor',
+         {'reconciliation_id': ID, 'row_id': {'type': 'string', 'minLength': 1, 'maxLength': 200},
+          'dry_run': {'type': 'boolean'}}, ('reconciliation_id', 'row_id'),
+         lambda c, reconciliation_id, row_id, dry_run=False: v1.op_reopen_row(c, reconciliation_id, row_id, dry_run)),
+    Tool('list_trash', 'Trash', 'Deleted recurring items, expected items, payee rules and debts, newest first, each '
+         'kept for 30 days after it was deleted (`purge_on`); `rows` counts the rows of a recurring item that come '
+         'back with it.', 'viewer', {}, (), lambda c: v1.op_list_trash(c)),
+    Tool('restore_from_trash', 'Restore from Trash', 'Put a deleted item back exactly (an id from list_trash): a '
+         'recurring item with its rows, amounts, cards, statuses, notes and labels. Refused when something with the '
+         'same id exists again. Needs a write token.', 'editor', {'trash_id': ID}, ('trash_id',),
+         lambda c, trash_id: v1.op_restore_from_trash(c, trash_id)),
 ]
 BY_NAME = {t.name: t for t in TOOLS}
 

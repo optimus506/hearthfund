@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 
 from hbudget.db import connection, repo, users
 
@@ -97,6 +97,7 @@ class Member:
     household: repo.Household
     conn: sqlite3.Connection
     today: date
+    response: Response | None = None     # the page's answer: Undo headers go on it (D-109)
 
     @property
     def user_id(self) -> int:
@@ -108,14 +109,14 @@ def member(min_role: str) -> Callable[..., Member]:
     hint that it exists. A weaker role than `min_role`: 403."""
     need = ROLE_ORDER[min_role]
 
-    def dep(hid: int, request: Request, auth: CurrentAuth, conn: Conn) -> Member:
+    def dep(hid: int, request: Request, response: Response, auth: CurrentAuth, conn: Conn) -> Member:
         role = repo.get_role(conn, auth.user.id, hid)
         h = repo.get_household(conn, hid) if role else None
         if role is None or h is None:
             raise ApiError(404, 'not_found', 'Not found.')
         if ROLE_ORDER[role] < need:
             raise ApiError(403, 'forbidden', 'Your role in this household cannot do that.')
-        return Member(auth, hid, role, h, conn, effective_today(conn, hid, today_of(request)))
+        return Member(auth, hid, role, h, conn, effective_today(conn, hid, today_of(request)), response)
     return dep
 
 
