@@ -169,6 +169,13 @@ def test_series_kind_cannot_change_and_rule_targets_can_be_row_names(admin):
     assert 'Dentist' in admin.api('GET', '/rules').json()['row_names']
     r = admin.api('POST', '/rules', {'name': 'Dentist', 'kind': 'bill', 'contains': ['DENTAL'], 'targets': ['Dentist']})
     assert r.status_code == 200
+    rule = {'name': 'Power', 'kind': 'bill', 'contains': ['POWER'], 'targets': [sid]}
+    rid = admin.api('POST', '/rules', rule).json()['id']
+    assert admin.api('DELETE', '/series/%s' % sid).status_code == 200
+    r = admin.api('PUT', '/rules/%s' % rid, dict(rule, note='kept'))   # a deleted item may stay a target
+    assert r.status_code == 200, r.text
+    r = admin.api('PUT', '/rules/%s' % rid, dict(rule, targets=[sid, 'nothing']))
+    assert r.status_code == 400
 
 
 def test_profiles_by_kind(admin):

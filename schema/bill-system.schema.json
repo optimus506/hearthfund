@@ -1118,6 +1118,12 @@
               }
             }
           }
+        },
+        "trash": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trashEntry"
+          }
         }
       }
     },
@@ -1743,6 +1749,55 @@
         },
         "on": {
           "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "trashEntry": {
+      "type": "object",
+      "description": "A deleted item kept for 30 days (D-109). `payload` holds its records as the app stores them (amounts in cents); restore it from the Trash page.",
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "deleted_at",
+        "deleted_on",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "enum": [
+            "series",
+            "expected",
+            "rule",
+            "debt"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deleted_at": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deleted_on": {
+          "$ref": "#/$defs/date"
+        },
+        "by_user": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "payload": {
+          "type": "object"
         }
       }
     }

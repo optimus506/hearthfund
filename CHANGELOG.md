@@ -9,6 +9,39 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Suggest amounts.** **Suggest** on Bill setup shows what an item really paid over the last 3 to 24 months: the
+  bank lines its rows cleared, bank lines a payee rule sends to it, and card purchases for an item paid with a
+  card. It offers the average of the last 3, 6 and 12 payments (bills rounded up to $5, pay rounded down), for
+  pay the lowest deposit too, seasonal amounts by group of months when the dearest month is at least 40% over
+  the cheapest, and the same as last year month by month. Each shows the forecast's lowest and end balance if
+  used. Nothing changes until one is previewed and saved, from today or a chosen date; rows changed by hand keep
+  their amounts unless ticked. Check-up adds a quiet note, with a link, for a bill or pay whose last 3 payments
+  were all more than 10% away from its amount. `suggest_series_amounts` (MCP) and
+  `GET /api/v1/series/{id}/suggest` give the same, read only (D-108).
+- The demo household's electric bill has a year of payments, dearer in summer.
+- **Trash.** Deleting a pay, bill or spending line, an expected item, a payee rule or a debt moves it to
+  **More > Trash** for 30 days. **Restore** puts it back as it was: a recurring item with its rows (amounts,
+  cards, statuses, notes, labels and rows changed by hand), its place in the list and the items paid from it.
+  **Delete for good** and **Empty the Trash** remove entries before then. The backup includes the Trash. MCP:
+  `list_trash`, `restore_from_trash`; `/api/v1/trash` (D-109).
+- **Reopen one row of a past reconciliation.** Under Money > Uploads, a past reconciliation lists the rows it
+  cleared, each with **Reopen**: the row is open again as it was before, so the forecast counts it, while the
+  bank line stays reconciled and the checkbook balance does not change. The record lists the line as paying no
+  budget row, and the reconciliation's own Undo still works. MCP `reopen_row` (with a dry run) and
+  `POST /api/v1/reconciliations/{id}/reopen` (D-109).
+- **Undo the last change.** After changing, skipping, marking or moving a row, a note on a row, the chosen rows
+  on Bills, or a recurring item's details, status or seasonal amounts, a note at the bottom of the page offers
+  **Undo** for 10 seconds. It puts back exactly what that change replaced, and is refused if the same rows or
+  items changed again since. Deleting offers Undo too, which restores from the Trash (D-109).
+
+### Fixed
+- **Image:** zstd in the image is upgraded to Debian's fixed version (CVE-2026-124851).
+- A backup could not be restored when a payee rule pointed at a one-off row by its name, or at a recurring item
+  deleted since ("is not a series id"). Such a rule now loads back as it was; one whose item is gone gets a
+  warning on the import page and matches nothing until the item is back (for example from the Trash). Editing
+  such a rule no longer fails because of the missing item.
+
 ## 1.2.0 - 2026-11-23
 
 ### Changed

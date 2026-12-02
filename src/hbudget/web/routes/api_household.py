@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal, TypeVar
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -20,6 +21,8 @@ from hbudget.core import goals as goals_mod
 from hbudget.core import labels as label_rules
 from hbudget.core import milestones as milestones_mod
 from hbudget.core import recap as recap_mod
+from hbudget.core import suggest as suggest_mod
+from hbudget.core import trash as trash_mod
 from hbudget.core.dates import add_months
 from hbudget.core.dates import week_start as ledger_week_start
 from hbudget.core.models import (
@@ -92,11 +95,72 @@ def save(m: Member, budget: Budget, action: str, row_id: str | None = None) -> N
     repo.save_budget(m.conn, m.hid, budget, user_id=m.user_id, action=action, row_id=row_id)
 
 
-def edit(m: Member, action: str, fn: Callable[[Budget], Budget], row_id: str | None = None) -> Budget:
+UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Marked paid', 'row.status': 'Marked',
+              'row.note': 'Note on', 'row.labels': 'Labels on', 'row.move': 'Moved', 'row.undo': 'Undid the change to',
+              'series.edit': 'Changed', 'series.status': 'Status of', 'series.seasonal': 'Seasonal amounts for',
+              'series.details': 'Changed'}
+
+
+def undo_label(action: str, b: Budget, row_id: str | None) -> str:
+    """What the Undo note says: "Changed Rent, Mar 1"."""
+    if action.startswith('rows.bulk.'):
+        return {'change': 'Changed', 'remove': 'Skipped', 'done': 'Marked paid', 'status': 'Marked'}.get(
+            action.rsplit('.', 1)[1], 'Changed') + ' the chosen rows'
+    verb = UNDO_VERBS.get(action, 'Changed')
+    row = next((r for r in b.rows if r.id == row_id), None) if row_id else None
+    if row is not None:
+        return '%s %s, %s %d' % (verb, row.name, row.due_date.strftime('%b'), row.due_date.day)
+    s = b.series_by_id().get(row_id or '')
+    return '%s %s' % (verb, s.name) if s else verb
+
+
+def set_undo_headers(m: Member, *, label: str, token: str | None = None, trash_id: str | None = None) -> None:
+    """Tell the page an Undo is possible (api.js shows a note with an Undo button): X-Undo names the change for
+    POST /undo, X-Undo-Trash a trash entry for POST /trash/{id}/restore."""
+    if m.response is None or not (token or trash_id):
+        return
+    m.response.headers['X-Undo-Label'] = quote(label[:120])
+    if token:
+        m.response.headers['X-Undo'] = token
+    if trash_id:
+        m.response.headers['X-Undo-Trash'] = trash_id
+
+
+def edit(m: Member, action: str, fn: Callable[[Budget], Budget], row_id: str | None = None, *,
+         undo: bool = False) -> Budget:
     """Load, change and save the budget in one BEGIN IMMEDIATE transaction (repo.edit_budget), so two requests that
-    edit the same household at once cannot overwrite each other."""
-    b, _ = repo.edit_budget(m.conn, m.hid, fn, user_id=m.user_id, action=action, row_id=row_id)
+    edit the same household at once cannot overwrite each other. With `undo` the page is offered Undo (D-109)."""
+    labels: list[str] = []
+
+    def label(b: Budget) -> str:
+        labels.append(undo_label(action, b, row_id))
+        return labels[0]
+    b, _ = repo.edit_budget(m.conn, m.hid, fn, user_id=m.user_id, action=action, row_id=row_id,
+                            undo=label if undo else None)
+    if undo and labels:
+        set_undo_headers(m, label=labels[0], token=repo.LAST_UNDO.get())
     return b
+
+
+def to_trash(m: Member, action: str, item_id: str,
+             delete: Callable[[Budget], tuple[Budget, trash_mod.Trashed]]) -> dict[str, Any]:
+    """Delete something into the Trash (D-109), in one transaction with the budget edit; entries older than
+    TRASH_DAYS days go for good first. The page is offered Undo (restore)."""
+    got: list[trash_mod.Trashed] = []
+
+    def fn(b: Budget) -> Budget:
+        try:
+            new_b, t = delete(b)
+        except KeyError:
+            raise ApiError(404, 'not_found', 'Not found.') from None
+        got.append(t)
+        return new_b
+    with transaction(m.conn, immediate=True):
+        repo.purge_trash(m.conn, m.hid, today=m.today)
+        edit(m, action, fn, item_id)
+        tid = repo.add_trash(m.conn, m.hid, got[0], deleted_on=m.today, by_user=m.auth.user.username)
+    set_undo_headers(m, label='Deleted %s' % got[0].name, trash_id=tid)
+    return {'ok': True, 'trash_id': tid}
 
 
 def regenerate(budget: Budget) -> Budget:
@@ -400,7 +464,7 @@ class StatusBody(Body):
 @router.post('/rows/{row_id}/status')
 def row_status(row_id: str, body: StatusBody, m: Contributor) -> dict[str, Any]:
     st = Status(body.status) if body.status else None
-    edit(m, 'row.status', lambda b: core(lambda: ledger.mark_status(b, row_id, st)), row_id)
+    edit(m, 'row.status', lambda b: core(lambda: ledger.mark_status(b, row_id, st)), row_id, undo=True)
     return {'ok': True}
 
 
@@ -416,7 +480,7 @@ def row_note(row_id: str, body: RowNoteBody, m: Contributor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
         need(any(r.id == row_id for r in b.rows))
         return replace(b, rows=tuple(replace(r, note=note) if r.id == row_id else r for r in b.rows))
-    edit(m, 'row.note', fn, row_id)
+    edit(m, 'row.note', fn, row_id, undo=True)
     return {'id': row_id, 'note': note}
 
 
@@ -439,7 +503,7 @@ def row_labels(row_id: str, body: RowLabelsBody, m: Contributor) -> dict[str, An
     def fn(b: Budget) -> Budget:
         need(any(r.id == row_id for r in b.rows))
         return replace(b, rows=tuple(replace(r, labels=labels) if r.id == row_id else r for r in b.rows))
-    b = edit(m, 'row.labels', fn, row_id)
+    b = edit(m, 'row.labels', fn, row_id, undo=True)
     r = next(r for r in b.rows if r.id == row_id)
     return {'id': row_id, 'labels': list(label_rules.shown(r, b.series_by_id())), 'own_labels': list(labels)}
 
@@ -465,7 +529,7 @@ def row_change(row_id: str, body: ChangeBody, m: Editor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
         check_stale(_row(b, row_id).amount, body.expected_amount)
         return core(lambda: ledger.change_amount(b, row_id, body.amount))
-    edit(m, 'row.change', fn, row_id)
+    edit(m, 'row.change', fn, row_id, undo=True)
     return {'ok': True}
 
 
@@ -474,7 +538,7 @@ def row_remove(row_id: str, body: StaleBody, m: Editor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
         check_stale(_row(b, row_id).amount, body.expected_amount)
         return core(lambda: ledger.remove_row(b, row_id))
-    edit(m, 'row.remove', fn, row_id)
+    edit(m, 'row.remove', fn, row_id, undo=True)
     return {'ok': True}
 
 
@@ -483,7 +547,7 @@ def row_done(row_id: str, body: StaleBody, m: Editor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
         check_stale(_row(b, row_id).amount, body.expected_amount)
         return core(lambda: ledger.mark_done(b, row_id, m.today))
-    edit(m, 'row.done', fn, row_id)
+    edit(m, 'row.done', fn, row_id, undo=True)
     return {'ok': True}
 
 
@@ -533,7 +597,7 @@ def rows_bulk(body: BulkBody, m: Contributor) -> dict[str, Any]:
                 st = Status(body.status) if body.status else None
                 b = core(lambda b=b, i=i, st=st: ledger.mark_status(b, i, st))   # type: ignore[misc]
         return b
-    edit(m, 'rows.bulk.' + body.action, fn)
+    edit(m, 'rows.bulk.' + body.action, fn, undo=True)
     return {'ok': True, 'rows': len(ids)}
 
 
@@ -542,7 +606,7 @@ def row_undo(row_id: str, body: StaleBody, m: Editor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
         check_stale(_row(b, row_id).amount, body.expected_amount)
         return core(lambda: ledger.undo_change(b, row_id))
-    edit(m, 'row.undo', fn, row_id)
+    edit(m, 'row.undo', fn, row_id, undo=True)
     return {'ok': True}
 
 
@@ -569,7 +633,7 @@ class MoveBody(Body):
 
 @router.post('/rows/{row_id}/move')
 def row_move(row_id: str, body: MoveBody, m: Editor) -> dict[str, Any]:
-    edit(m, 'row.move', lambda b: core(lambda: ledger.move_row(b, row_id, body.after)), row_id)
+    edit(m, 'row.move', lambda b: core(lambda: ledger.move_row(b, row_id, body.after)), row_id, undo=True)
     return {'ok': True}
 
 
@@ -635,11 +699,7 @@ def expected_edit(item_id: str, body: ExpectedBody, m: Editor) -> dict[str, Any]
 
 @router.delete('/expected/{item_id}')
 def expected_delete(item_id: str, m: Editor) -> dict[str, Any]:
-    def fn(b: Budget) -> Budget:
-        need(any(e.id == item_id for e in b.expected))
-        return replace(b, expected=tuple(e for e in b.expected if e.id != item_id))
-    edit(m, 'expected.delete', fn, item_id)
-    return {'ok': True}
+    return to_trash(m, 'expected.delete', item_id, lambda b: trash_mod.delete_expected(b, item_id))
 
 
 class ExpectedStatusBody(Body):
@@ -750,28 +810,16 @@ def series_edit(series_id: str, body: SeriesBody, m: Editor) -> dict[str, Any]:
             return core(lambda: ledger.relabel_series(b, series_id, m.today))
         b = core(lambda: ledger.regenerate_series(b, series_id, m.today))
         return regenerate(b)
-    edit(m, 'series.edit', fn, series_id)
+    edit(m, 'series.edit', fn, series_id, undo=True)
     return {'ok': True}
 
 
 @router.delete('/series/{series_id}')
 def series_delete(series_id: str, m: Editor) -> dict[str, Any]:
-    """The series and its open future rows go; cleared rows and rows edited by hand stay as one-off rows."""
-    def fn(b: Budget) -> Budget:
-        need(series_id in b.series_by_id())
-        rows = []
-        for r in b.rows:
-            if r.series_id != series_id:
-                rows.append(r)
-            elif r.state is RowState.OPEN and not r.overridden and r.due_date >= m.today:
-                continue
-            else:
-                rows.append(replace(r, series_id=None))
-        series = tuple(replace(s, funded_by=None) if s.funded_by == series_id else s
-                       for s in b.series if s.id != series_id)
-        return replace(b, series=series, rows=tuple(rows))
-    edit(m, 'series.delete', fn, series_id)
-    return {'ok': True}
+    """The series and its open future rows go to the Trash; cleared rows and rows edited by hand stay as one-off rows
+    (linked again if it is restored)."""
+    return to_trash(m, 'series.delete', series_id,
+                    lambda b: trash_mod.delete_series(b, series_id, today=m.today))
 
 
 @router.post('/series/{series_id}/status')
@@ -782,7 +830,7 @@ def series_status(series_id: str, body: StatusBody, m: Contributor) -> dict[str,
     def fn(b: Budget) -> Budget:
         need(series_id in b.series_by_id())
         return replace(b, series=tuple(replace(s, status=st) if s.id == series_id else s for s in b.series))
-    edit(m, 'series.status', fn, series_id)
+    edit(m, 'series.status', fn, series_id, undo=True)
     return {'ok': True}
 
 
@@ -809,10 +857,137 @@ def series_seasonal(series_id: str, body: SeasonalBody, m: Editor) -> dict[str, 
     if body.dry_run:
         fn(load(m))
     else:
-        edit(m, 'series.seasonal', fn, series_id)
+        edit(m, 'series.seasonal', fn, series_id, undo=True)
     before, after, changes = seen['before'], seen['after'], seen['changes']
     return {'changes': [{'row_id': c.row_id, 'name': c.name, 'due': views.iso(c.due_date), 'was': c.was, 'now': c.now}
                         for c in changes], 'low': after.low, 'low_before': before.low, 'dry_run': body.dry_run}
+
+
+# ---------------------------------------------------------------- suggested amounts (D-108)
+
+def suggestions_for(m: Member, series_id: str, months_back: int = 12,
+                    from_: date | None = None) -> suggest_mod.Suggestions:
+    b = load(m)
+    return core(lambda: suggest_mod.suggest(b, history(m), repo.list_card_txns(m.conn, m.hid), series_id,
+                                            today=m.today, months_back=months_back, from_date=from_))
+
+
+@router.get('/series/{series_id}/suggest')
+def series_suggest(series_id: str, m: Viewer, months: Annotated[int, Query(ge=1, le=36)] = 12,
+                   from_: Annotated[date | None, Query(alias='from')] = None) -> dict[str, Any]:
+    """The item's payments over the last `months` months and suggested amounts with their forecast effects."""
+    return {'suggest': views.suggestions(suggestions_for(m, series_id, months, from_))}
+
+
+class SuggestBody(Body):
+    choice: Annotated[str, Field(min_length=1, max_length=20)]
+    months_back: Annotated[int, Field(ge=1, le=36)] = 12
+    from_: date | None = Field(default=None, alias='from')
+    include: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=500)
+    dry_run: bool = True
+
+
+@router.post('/series/{series_id}/suggest')
+def series_suggest_apply(series_id: str, body: SuggestBody, m: Editor) -> dict[str, Any]:
+    """Use one suggestion (by id, worked out again now) from a date on; hand-changed rows change only if listed in
+    `include`. `dry_run` (the default) shows the rows it would change."""
+    start = body.from_ or m.today
+    sug = suggestions_for(m, series_id, body.months_back, start)
+    pick = next((x for x in sug.suggestions if x.id == body.choice), None)
+    if pick is None:
+        raise ApiError(400, 'invalid', 'That suggestion is not offered any more. Reload the suggestions.')
+    seen: dict[str, Any] = {}
+
+    def fn(b: Budget) -> Budget:
+        new_b, changes = core(lambda: suggest_mod.apply(b, series_id, amount=pick.amount, months=pick.months,
+                                                        from_date=start, include=set(body.include)))
+        seen.update(before=fc.compute(b, today=m.today), after=fc.compute(new_b, today=m.today), changes=changes)
+        return new_b
+    if body.dry_run:
+        fn(load(m))
+    else:
+        edit(m, 'series.suggest', fn, series_id)
+    before, after, changes = seen['before'], seen['after'], seen['changes']
+    return {'choice': pick.id, 'label': pick.label, 'amount': pick.amount, 'months': [[k, v] for k, v in pick.months],
+            'changes': [{'row_id': c.row_id, 'name': c.name, 'due': views.iso(c.due_date), 'was': abs(c.was),
+                         'now': abs(c.now)} for c in changes],
+            'low': after.low, 'low_before': before.low, 'end': after.end, 'end_before': before.end,
+            'dry_run': body.dry_run}
+
+
+# ---------------------------------------------------------------- trash and undo (D-109)
+
+def trash_json(e: repo.TrashEntry, today: date) -> dict[str, Any]:
+    t = e.item
+    return {'id': e.id, 'kind': e.kind, 'name': e.name, 'item_id': t.item_id, 'deleted_at': e.deleted_at,
+            'deleted_on': views.iso(e.deleted_on), 'by': e.by_user,
+            'purge_on': views.iso(e.deleted_on + timedelta(days=trash_mod.TRASH_DAYS)),
+            'rows': len(t.rows) + len(t.detached),
+            'amount': t.series.amount if t.series else t.expected.amount if t.expected else
+            t.account.balance if t.account else None}
+
+
+def list_trash(m: Member) -> list[dict[str, Any]]:
+    cutoff = m.today - timedelta(days=trash_mod.TRASH_DAYS)
+    return [trash_json(e, m.today) for e in repo.list_trash(m.conn, m.hid) if e.deleted_on >= cutoff]
+
+
+@router.get('/trash')
+def get_trash(m: Viewer) -> dict[str, Any]:
+    """Deleted recurring items, expected items, payee rules and debts, newest first; each goes for good
+    TRASH_DAYS days after it was deleted."""
+    return {'trash': list_trash(m), 'days': trash_mod.TRASH_DAYS}
+
+
+def restore_trash(m: Member, trash_id: str) -> dict[str, Any]:
+    with transaction(m.conn, immediate=True):
+        e = repo.get_trash(m.conn, m.hid, trash_id)
+        if e is None or e.deleted_on < m.today - timedelta(days=trash_mod.TRASH_DAYS):
+            raise ApiError(404, 'not_found', 'Not found (it may have been emptied from the Trash).')
+
+        def fn(b: Budget) -> Budget:
+            b = core(lambda: trash_mod.restore(b, e.item))
+            return regenerate(b) if e.item.series is not None else b
+        edit(m, 'trash.restore', fn, e.item.item_id)
+        repo.delete_trash(m.conn, m.hid, trash_id)
+    return {'ok': True, 'kind': e.kind, 'item_id': e.item.item_id, 'name': e.name}
+
+
+@router.post('/trash/{trash_id}/restore')
+def trash_restore(trash_id: str, m: Editor) -> dict[str, Any]:
+    return restore_trash(m, trash_id)
+
+
+@router.delete('/trash/{trash_id}')
+def trash_delete(trash_id: str, m: Editor) -> dict[str, Any]:
+    """Delete one entry for good."""
+    with transaction(m.conn):
+        need(repo.delete_trash(m.conn, m.hid, trash_id) == 1)
+        repo.audit(m.conn, household_id=m.hid, user_id=m.user_id, action='trash.delete', row_id=trash_id)
+    return {'ok': True}
+
+
+@router.post('/trash/empty')
+def trash_empty(m: Editor) -> dict[str, Any]:
+    with transaction(m.conn):
+        n = repo.delete_trash(m.conn, m.hid)
+        repo.audit(m.conn, household_id=m.hid, user_id=m.user_id, action='trash.empty', detail={'deleted': n})
+    return {'ok': True, 'deleted': n}
+
+
+class UndoBody(Body):
+    token: Annotated[str, Field(min_length=1, max_length=40)]
+
+
+@router.post('/undo')
+def undo_last(body: UndoBody, m: Contributor) -> dict[str, Any]:
+    """Undo the caller's last change if nothing touched the same records since (the token comes from the X-Undo
+    header of that change's answer)."""
+    try:
+        label = repo.undo_last(m.conn, m.hid, token=body.token, user_id=m.user_id)
+    except repo.UndoRefused as e:
+        raise ApiError(409, 'cannot_undo', str(e)) from None
+    return {'ok': True, 'undone': label}
 
 
 @router.post('/generate')
@@ -966,11 +1141,7 @@ def account_edit(account_id: str, body: AccountBody, m: Editor) -> dict[str, Any
 
 @router.delete('/accounts/{account_id}')
 def account_delete(account_id: str, m: Editor) -> dict[str, Any]:
-    def fn(b: Budget) -> Budget:
-        need(any(a.id == account_id and a.kind is not AccountKind.INVESTMENT for a in b.accounts))
-        return replace(b, accounts=tuple(a for a in b.accounts if a.id != account_id))
-    edit(m, 'account.delete', fn, account_id)
-    return {'ok': True}
+    return to_trash(m, 'account.delete', account_id, lambda b: trash_mod.delete_account(b, account_id))
 
 
 # ---------------------------------------------------------------- investments (D-102)
@@ -1181,7 +1352,9 @@ def get_flow(m: Viewer, view: Literal['actual', 'recent', 'planned'] = 'actual')
 @router.get('/checkup')
 def get_checkup(m: Viewer) -> dict[str, Any]:
     b = load(m)
-    return {'checkup': views.checkup(checkup.compute(history(m), b), b)}
+    hist = history(m)
+    drift = suggest_mod.drifting(b, hist, repo.list_card_txns(m.conn, m.hid), today=m.today)
+    return {'checkup': views.checkup(checkup.compute(hist, b), b, drift)}
 
 
 @router.get('/recurring')
@@ -1432,6 +1605,7 @@ def _rule(rid: str, body: RuleBody, b: Budget) -> PayeeRule:
     if body.kind == 'card' and not body.card:
         raise ApiError(400, 'invalid', 'A card-payment rule needs the card it pays.')
     known = set(b.series_by_id()) | {r.name for r in b.rows if r.series_id is None}
+    known |= {t for r in b.rules if r.id == rid for t in r.targets}     # kept when its item was deleted
     if any(t not in known for t in body.targets):
         raise ApiError(400, 'invalid', 'A rule clears lines that do not exist.')
     return PayeeRule(rid, body.name, RuleKind(body.kind), tuple(body.contains), body.regex, Direction(body.direction),
@@ -1532,11 +1706,7 @@ def rule_edit(rule_id: str, body: RuleBody, m: Editor) -> dict[str, Any]:
 
 @router.delete('/rules/{rule_id}')
 def rule_delete(rule_id: str, m: Editor) -> dict[str, Any]:
-    def fn(b: Budget) -> Budget:
-        need(any(r.id == rule_id for r in b.rules))
-        return replace(b, rules=tuple(r for r in b.rules if r.id != rule_id))
-    edit(m, 'rule.delete', fn, rule_id)
-    return {'ok': True}
+    return to_trash(m, 'rule.delete', rule_id, lambda b: trash_mod.delete_rule(b, rule_id))
 
 
 class OrderBody(Body):

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card" aria-labelledby="h-t">
+  <div class="section-head"><h2 id="h-t">Trash</h2><button class="btn danger" id="trEmpty" type="button" hidden>Empty the Trash</button></div>
+  <p class="muted small">Deleted pay, bills and spending lines, expected items, payee rules and debts stay here for 30 days. Restore puts one back as it was, with its rows, amounts, cards, statuses, notes and labels. After 30 days, or when the Trash is emptied, they are gone for good. A backup includes the Trash.</p>
+  <div id="trList"></div>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ static }}/js/trash.js"></script>{% endblock %}

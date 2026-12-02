@@ -80,6 +80,7 @@ class BackupExtras:
     notes: str = ''
     audit: tuple[dict[str, object], ...] = ()
     members: tuple[tuple[str, str], ...] = ()                # (username, role)
+    trash: tuple[dict[str, object], ...] = ()                # deleted items kept 30 days (D-109)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +216,7 @@ def check(doc: dict[str, object]) -> list[str]:
     from hbudget.core.rules import compile_safe
 
     errors: list[str] = []
+    is_backup = isinstance(doc.get('backup'), dict)
 
     def money_at(path: str, v: object) -> None:
         if v is None:
@@ -285,9 +287,10 @@ def check(doc: dict[str, object]) -> list[str]:
         if r.get('id') in rule_ids:
             errors.append('%s.id: "%s" is used twice' % (path, r.get('id')))
         rule_ids.add(str(r.get('id')))
-        for t in r.get('targets') or []:
-            if t not in series_ids:
-                errors.append('%s.targets: "%s" is not a series id' % (path, t))
+        if not is_backup:                       # a backup's targets may name rows or deleted items: to_budget warns
+            for t in r.get('targets') or []:
+                if t not in series_ids:
+                    errors.append('%s.targets: "%s" is not a series id' % (path, t))
         if r.get('kind') == 'card' and r.get('card') not in cards:
             errors.append('%s.card: a card rule must name a credit-card account' % path)
         if r.get('regex'):
@@ -542,6 +545,12 @@ def to_budget(doc: dict[str, object], *, today: date, warnings: list[str] | None
     if not backup:
         from hbudget.core.ledger import generate, horizon_end
         budget = generate(budget, horizon_end(budget))
+    known = set(budget.series_by_id()) | {r.name for r in budget.rows}
+    for r in budget.rules:
+        for t in r.targets:
+            if t not in known:
+                warn.append('Payee rule %s points at "%s", which is not in the file (deleted?). It is kept, and '
+                            'matches nothing until an item with that id or name is back.' % (r.name, t))
     return budget
 
 
@@ -594,7 +603,8 @@ def _extras(backup: Mapping[str, Any]) -> BackupExtras:
                                for p in _list(backup, 'mapping_profiles')),
         notes=backup.get('notes') or '',
         audit=tuple(dict(a) for a in _list(backup, 'audit')),
-        members=tuple((str(m['username']), str(m['role'])) for m in _list(backup, 'members')))
+        members=tuple((str(m['username']), str(m['role'])) for m in _list(backup, 'members')),
+        trash=tuple(dict(t) for t in _list(backup, 'trash')))
 
 
 def load(data: bytes, filename: str, *, today: date) -> BillSystem:
@@ -798,6 +808,7 @@ def _backup_doc(budget: Budget, extras: BackupExtras, exported_at: datetime, app
         'reconciliations': [_plain(r) for r in extras.reconciliations],
         'audit': [_plain(a) for a in extras.audit],
         'members': [{'username': u, 'role': r} for u, r in extras.members],
+        'trash': [_plain(t) for t in extras.trash],
     }
 
 

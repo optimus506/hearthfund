@@ -14,6 +14,7 @@ from .recurrence import Occurrence, amount_for, occurrences
 __all__ = [
     'RowChange', 'add_row', 'adopt_rows', 'change_amount', 'clear_row', 'generate', 'horizon_end', 'mark_done',
     'mark_status', 'move_row', 'order_key', 'ordered', 'parse_months', 'reduce_row', 'regenerate_series', 'remove_row',
+    'reopen_row',
     'set_month_amounts', 'undo_change',
 ]
 
@@ -330,6 +331,18 @@ def undo_change(budget: Budget, row_id: str) -> Budget:
         restored = r.amount_was - _sign(r.kind, paid_since)
         return _put(budget, replace(r, amount=restored, amount_was=None, paid_at_change=0))
     raise ValueError('nothing to undo on this row')
+
+
+def reopen_row(budget: Budget, row_id: str, before: LedgerRow | None = None) -> Budget:
+    """Open again one row a reconciliation cleared against a bank line (D-109): the line stays reconciled (the
+    checkbook balance does not change) but no longer pays this row, so the forecast counts it again. With `before`
+    (the row as it was before that reconciliation, open) the row goes back to exactly that."""
+    r = _find(budget, row_id)
+    if r.state is not RowState.CLEARED or r.cleared_txn_id is None:
+        raise ValueError('only a row cleared against a bank line can be reopened')
+    if before is not None and before.id == row_id and before.state is RowState.OPEN:
+        return _put(budget, before)
+    return _put(budget, replace(r, state=RowState.OPEN, cleared_txn_id=None, cleared_on=None))
 
 
 def mark_status(budget: Budget, row_id: str, status: Status | None) -> Budget:

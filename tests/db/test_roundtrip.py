@@ -104,3 +104,22 @@ def test_audit_of_a_missing_user_keeps_the_name(conn: sqlite3.Connection) -> Non
     entries = repo.load_extras(conn, fresh).audit
     ghost = next(a for a in entries if a['action'] == 'old')
     assert ghost['by'] == 'ghost' and ghost['detail'] == {} and ghost['imported'] is True
+
+
+def test_rules_naming_a_row_or_a_deleted_item_survive_a_restore(conn: sqlite3.Connection) -> None:
+    """A rule may point at a one-off row by name, or at an item deleted since; the backup must load back."""
+    from hbudget.core import ledger
+    from hbudget.core.models import Kind, PayeeRule, RuleKind
+    uid, hid = _populate(conn)
+    b = repo.load_budget(conn, hid)
+    b = ledger.add_row(b, 'once', 'Plumber', Kind.BILL, 9000, date(2029, 1, 25))
+    b = replace(b, rules=(*b.rules, PayeeRule('by-name', 'Plumber', RuleKind.BILL, ('PLUMB',), targets=('Plumber',)),
+                          PayeeRule('gone', 'Old gym', RuleKind.BILL, ('GYM',), targets=('old-gym',))))
+    repo.save_budget(conn, hid, b, user_id=uid, action='edits')
+    text = repo.backup(conn, hid, app_version='0.1.0', exported_at=STAMP)
+    fresh = repo.create_household(conn, 'Fresh')
+    result = repo.import_bill_system(conn, fresh, text.encode(), 'b.yaml', today=TODAY, user_id=uid)
+    assert repo.load_budget(conn, fresh).rules == b.rules
+    assert [w for w in result.warnings if 'Payee rule' in w] == [
+        'Payee rule Old gym points at "old-gym", which is not in the file (deleted?). It is kept, and matches '
+        'nothing until an item with that id or name is back.']

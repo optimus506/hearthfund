@@ -42,6 +42,7 @@ from hbudget.core.models import AccountKind, Budget, Kind, RowState, Status
 from hbudget.core.payoff import NOT_DEBTS
 from hbudget.core.recurrence import occurrences
 from hbudget.core.textmask import mask
+from hbudget.core.trash import TRASH_DAYS
 from hbudget.db import repo, tokens, users
 from hbudget.db.tokens import Token
 from hbudget.web import views
@@ -448,6 +449,15 @@ def op_series_seasonal(c: Caller, series_id: str, months: dict[str, int], from_d
             'low': out['low'], 'low_before': out['low_before'], 'dry_run': dry_run}
 
 
+def op_suggest_amounts(c: Caller, series_id: str, months_back: int = 12) -> dict[str, Any]:
+    """A recurring item's payments over the last `months_back` months and suggested amounts (flat averages, seasonal,
+    same as last year; for pay the average and the lowest), each with the forecast low and end balance (D-108).
+    Read only: a suggestion is used with op_series_amount or op_series_seasonal."""
+    if not 1 <= months_back <= 36:
+        raise ApiError(400, 'invalid', 'months_back is 1 to 36.')
+    return views.suggestions(hh.suggestions_for(c.m, series_id, months_back))
+
+
 def op_payoff(c: Caller, method: str = 'avalanche', extra: int = 0, include_mortgage: bool = False) -> dict[str, Any]:
     p = hh.payoff_plan(hh.PayoffBody(method=method, extra=extra, include_mortgage=include_mortgage),  # type: ignore[arg-type]
                        c.m)
@@ -690,6 +700,23 @@ def op_reconciliations(c: Caller) -> dict[str, Any]:
 
 def op_reconciliation(c: Caller, rec_id: str) -> dict[str, Any]:
     return rc.reconciliation_details(c.m, rec_id)
+
+
+def op_reopen_row(c: Caller, rec_id: str, row_id: str, dry_run: bool = False) -> dict[str, Any]:
+    """Open again one row a past reconciliation cleared (D-109); the bank line stays reconciled."""
+    require(c, 'editor')
+    with c.writing():
+        return rc.reopen(c.m, rec_id, row_id, dry_run=dry_run)
+
+
+def op_list_trash(c: Caller) -> dict[str, Any]:
+    return {'trash': hh.list_trash(c.m), 'days': TRASH_DAYS}
+
+
+def op_restore_from_trash(c: Caller, trash_id: str) -> dict[str, Any]:
+    require(c, 'editor')
+    with c.writing():
+        return hh.restore_trash(c.m, trash_id)
 
 
 def op_undo_reconciliation(c: Caller, rec_id: str) -> dict[str, Any]:
@@ -1234,6 +1261,32 @@ def series_amount(series_id: str, body: SeriesAmount, c: Writer) -> dict[str, An
 def series_seasonal(series_id: str, body: Seasonal, c: Writer) -> dict[str, Any]:
     return op_series_seasonal(c, series_id, dict(body.months),
                               body.from_date.isoformat() if body.from_date else None, body.dry_run)
+
+
+@router.get('/series/{series_id}/suggest', summary='Suggested amounts for a recurring item from its payments')
+def series_suggest(series_id: str, c: Reader,
+                   months_back: Annotated[int, Query(ge=1, le=36)] = 12) -> dict[str, Any]:
+    return op_suggest_amounts(c, series_id, months_back)
+
+
+@router.get('/trash', summary='Deleted items kept for 30 days, newest first')
+def trash(c: Reader) -> dict[str, Any]:
+    return op_list_trash(c)
+
+
+@router.post('/trash/{trash_id}/restore', summary='Put a deleted item back')
+def trash_restore(trash_id: str, c: Writer) -> dict[str, Any]:
+    return op_restore_from_trash(c, trash_id)
+
+
+class Reopen(hh.Body):
+    row_id: str = Field(min_length=1, max_length=200)
+    dry_run: bool = False
+
+
+@router.post('/reconciliations/{rec_id}/reopen', summary='Open again one row a reconciliation cleared')
+def reconciliation_reopen(rec_id: str, body: Reopen, c: Writer) -> dict[str, Any]:
+    return op_reopen_row(c, rec_id, body.row_id, body.dry_run)
 
 
 @router.get('/reconciliations', summary='Applied reconciliations, newest first')

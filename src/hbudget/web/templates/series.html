@@ -45,5 +45,20 @@
   </div>
   <div id="seaResult"></div>
 </section>
+<section class="card" id="suggest" hidden aria-labelledby="h-sug">
+  <h2 id="h-sug">Suggest amounts: <span id="sugName"></span></h2>
+  <p class="muted small">What this item really paid, and amounts worked out from it. Nothing changes until you pick one, preview it and press Use this.</p>
+  <div class="form">
+    <div class="field"><label for="sugMonths">Look back</label><select id="sugMonths"><option value="3">3 months</option><option value="6">6 months</option><option value="12" selected>12 months</option><option value="24">24 months</option></select></div>
+    <div class="field"><label for="sugFrom">From (optional)</label><input id="sugFrom" type="date"></div>
+  </div>
+  <div id="sugBody"></div>
+  <div class="form">
+    <div class="field"><button class="btn" id="sugDry" type="button">Preview</button></div>
+    <div class="field"><button class="btn primary" id="sugSave" type="button">Use this</button></div>
+    <div class="field"><button class="btn" id="sugClose" type="button">Close</button></div>
+  </div>
+  <div id="sugResult"></div>
+</section>
 {% endblock %}
 {% block scripts %}<script type="module" src="{{ static }}/js/series.js"></script>{% endblock %}

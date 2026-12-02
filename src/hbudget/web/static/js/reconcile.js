@@ -96,6 +96,30 @@ $('upForm').addEventListener('submit', async (e) => {
   } catch (err) { say(form, err.message, 'err'); }
 });
 
+// the rows this reconciliation cleared, each with Reopen (D-109): the bank line stays reconciled, the row is open
+// again (as it was before) and the forecast counts it
+function clearedRows(recId, result) {
+  const d = result.details || {}, names = {};
+  for (const x of [...(d.auto || []), ...(d.proposals || []).flatMap((p) => p.rows || []), ...(d.assigned || []).flatMap((a) => a.rows || [])]) {
+    if (x.row) names[x.row] = (x.name || x.row) + (x.due ? ' ' + longD(x.due) : '');
+  }
+  const cleared = result.cleared || [];
+  if (!cleared.length) return el('p', { class: 'muted small', text: 'No rows left to reopen.' });
+  return el('div', {}, el('h3', { text: 'Rows it cleared' }),
+    el('p', { class: 'muted small', text: 'Reopen one if its bank line paid the wrong row: the line stays reconciled and the balance stays; the row is open again.' }),
+    el('ul', { class: 'list' }, ...cleared.map((c) => el('li', {}, el('span', { text: names[c.row] || c.row }), ' ',
+      el('button', { class: 'btn', type: 'button', text: 'Reopen', onclick: async (ev) => {
+        const btn = ev.currentTarget, path = '/reconciliations/' + encodeURIComponent(recId) + '/reopen';
+        try {
+          const dry = await busy(btn, () => api('POST', path, { row_id: c.row, dry_run: true }), 'Checking…');
+          if (!confirm('Reopen ' + dry.name + ' ' + longD(dry.due) + ' (' + money(dry.amount) + ')? The lowest balance goes from ' +
+            money(dry.low_before) + ' to ' + money(dry.low) + '.')) return;
+          await busy(btn, () => api('POST', path, { row_id: c.row, dry_run: false }), 'Reopening…');
+          say(msg, dry.name + ' is open again.', 'ok'); btn.closest('li').remove(); loadSummary();
+        } catch (e) { say(msg, e.message, 'err'); }
+      } })))));
+}
+
 async function renderHistory() {
   const { reconciliations } = await api('GET', '/reconciliations');
   const box = $('history'); box.replaceChildren();
@@ -115,6 +139,7 @@ async function renderHistory() {
       if (!det.open || det.dataset.loaded) return;
       const full = await api('GET', '/reconciliations/' + encodeURIComponent(r.id));
       det.dataset.loaded = '1'; det.append(el('div', { class: 'pre', text: full.report_md }));
+      if (can('editor')) det.append(clearedRows(r.id, full.result));
     }, { once: false });
     box.append(det);
   });

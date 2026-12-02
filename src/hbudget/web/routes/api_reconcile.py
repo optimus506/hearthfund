@@ -12,7 +12,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from pydantic import Field
 
-from hbudget.core import reconcile
+from hbudget.core import forecast as fc
+from hbudget.core import ledger, reconcile
 from hbudget.core.models import Budget
 from hbudget.core.textmask import mask
 from hbudget.db import repo
@@ -444,6 +445,64 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
 @router.post('/reconciliations/{rec_id}/undo')
 def reconciliation_undo(rec_id: str, m: Editor) -> dict[str, Any]:
     return undo(m, rec_id)
+
+
+def reopen(m: Member, rec_id: str, row_id: str, *, dry_run: bool = True) -> dict[str, Any]:
+    """Open again one row this reconciliation cleared (D-109). The bank line stays reconciled and the checkbook
+    balance is unchanged; the record lists the line as paying no budget row, and the reconciliation's own Undo leaves
+    the row alone. `dry_run` shows the forecast low before and after."""
+    with transaction(m.conn, immediate=True):
+        rec = repo.get_reconciliation(m.conn, m.hid, rec_id)
+        if rec is None:
+            raise ApiError(404, 'not_found', 'Not found.')
+        cleared = [c for c in rec.result.get('cleared', []) if c.get('row') == row_id]
+        if not cleared:
+            raise ApiError(404, 'not_found', 'This reconciliation did not clear that row (or it was reopened already).')
+        undo_data = rec.result.get('undo') if isinstance(rec.result.get('undo'), dict) else None
+        before = next((repo.row_from(x) for x in (undo_data or {}).get('rows_before', []) if x['id'] == row_id), None)
+        b = load(m)
+        row = next((r for r in b.rows if r.id == row_id), None)
+        if row is None:
+            raise ApiError(404, 'not_found', 'That row no longer exists.')
+        if row.cleared_txn_id != cleared[0].get('txn'):
+            raise ApiError(409, 'changed', 'That row is no longer cleared by this reconciliation\'s bank line.')
+        new_b = core(lambda: ledger.reopen_row(b, row_id, before))
+        low_before, low = fc.compute(b, today=m.today).low, fc.compute(new_b, today=m.today).low
+        out = {'row_id': row_id, 'name': row.name, 'due': views.iso(row.due_date),
+               'amount': abs(next(r for r in new_b.rows if r.id == row_id).amount), 'txn': cleared[0].get('txn'),
+               'low': low, 'low_before': low_before, 'balance': b.start_balance, 'dry_run': dry_run}
+        if dry_run:
+            return out
+        repo.edit_budget(m.conn, m.hid, lambda _b: new_b, user_id=m.user_id, action='reconcile.reopen_row',
+                         row_id=row_id)
+        result = dict(rec.result)
+        result['cleared'] = [c for c in result.get('cleared', []) if c.get('row') != row_id]
+        result['reopened'] = [*result.get('reopened', []), {'row': row_id, 'txn': cleared[0].get('txn'),
+                                                            'by': m.auth.user.username, 'on': views.iso(m.today)}]
+        if undo_data is not None:
+            result['undo'] = {**undo_data,
+                              'rows_before': [x for x in undo_data.get('rows_before', []) if x['id'] != row_id],
+                              'rows_after': [x for x in undo_data.get('rows_after', []) if x['id'] != row_id]}
+        details = result.get('details')
+        if isinstance(details, dict):
+            details = dict(details)
+            details['reopened'] = [*details.get('reopened', []),
+                                   {'txn': cleared[0].get('txn'), 'row': row_id, 'name': row.name,
+                                    'due': views.iso(row.due_date), 'reason': 'row reopened by hand: the bank line '
+                                    'now pays no budget row'}]
+            result['details'] = details
+        repo.set_reconciliation_result(m.conn, m.hid, rec_id, result)
+    return out
+
+
+class ReopenBody(Body):
+    row_id: str = Field(min_length=1, max_length=200)
+    dry_run: bool = True
+
+
+@router.post('/reconciliations/{rec_id}/reopen')
+def reconciliation_reopen(rec_id: str, body: ReopenBody, m: Editor) -> dict[str, Any]:
+    return reopen(m, rec_id, body.row_id, dry_run=body.dry_run)
 
 
 @router.post('/reconcile/preview')

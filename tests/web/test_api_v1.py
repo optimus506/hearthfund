@@ -299,7 +299,7 @@ def test_mcp_handshake_and_tools(admin, anon):
         'reorder_rules', 'set_series_amount', 'set_series_seasonal', 'update_debt', 'list_changes',
         'set_investment_balance',
         'undo_reconciliation', 'set_merchant_category', 'set_purchase_category', 'hide_recurring_charge',
-        'set_bill_note', 'set_bill_labels', 'upload_removal'}
+        'set_bill_note', 'set_bill_labels', 'upload_removal', 'reopen_row', 'restore_from_trash'}
     assert 'get_reconciliation' in read_tools
     assert all_tools['get_summary']['annotations']['readOnlyHint'] is True
     assert all_tools['reconcile_preview']['annotations']['readOnlyHint'] is True

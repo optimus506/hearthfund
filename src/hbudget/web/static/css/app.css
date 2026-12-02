@@ -449,3 +449,11 @@ ul.plain li { padding: 4px 0; }
 .qr { display: inline-block; padding: 8px; background: #fff; border-radius: 8px; line-height: 0; }
 .qr svg { max-width: 100%; height: auto; }
 pre.codes { font: 600 1.05rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; columns: 2; max-width: 26rem; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; user-select: all; }
+
+/* the Undo note after a change (D-109): bottom centre, above the phone's bottom bar */
+.toast { position: fixed; left: 50%; bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  z-index: 50; display: flex; align-items: center; gap: .75rem; max-width: calc(100vw - 2rem); padding: .5rem .75rem;
+  border-radius: 8px; background: var(--ink); color: var(--surface); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+.toast[hidden] { display: none; }
+.toast .btn { background: transparent; color: inherit; border-color: currentColor; }
+.toast .btn.link { border: 0; font-size: 1.2rem; padding: 0 .25rem; }

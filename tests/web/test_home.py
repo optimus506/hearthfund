@@ -41,8 +41,8 @@ def test_five_sections_and_each_sections_pages(admin):
                                  ('goals', 'plan', ['plan', 'goals', 'calendar']),
                                  ('card', 'money', ['reconcile', 'report', 'card', 'subscriptions', 'recap',
                                                     'investments']),
-                                 ('notes', 'more', ['rules', 'settings', 'notes', 'import', 'export', 'members',
-                                                    'access']),
+                                 ('notes', 'more', ['rules', 'settings', 'notes', 'import', 'export', 'trash',
+                                                    'members', 'access']),
                                  ('more', 'more', [])):
         html = admin.get(h + page).text
         assert sections(html) == ['home', 'bills', 'plan', 'money', 'more'], page
@@ -55,10 +55,10 @@ def test_five_sections_and_each_sections_pages(admin):
 def test_owner_only_pages_are_hidden_from_others(admin, app, tmp_path):
     add_user(tmp_path, admin.hid, 'v1', 'viewer')
     v = login(app, 'v1')
-    assert sub(v.get('/h/%d/rules' % admin.hid).text) == ['rules', 'settings', 'notes', 'export']
+    assert sub(v.get('/h/%d/rules' % admin.hid).text) == ['rules', 'settings', 'notes', 'export', 'trash']
     html = v.get('/h/%d/more' % admin.hid).text
     links = re.findall(r'<li><a href="/h/\d+/(\w+)">', html)
-    assert links == ['rules', 'settings', 'notes', 'export'] and 'href="/admin"' not in html
+    assert links == ['rules', 'settings', 'notes', 'export', 'trash'] and 'href="/admin"' not in html
     assert 'href="/admin"' in admin.get('/h/%d/more' % admin.hid).text
 
 

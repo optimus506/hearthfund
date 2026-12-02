@@ -105,12 +105,16 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `reorder_rules` | write | Set the order rules are tried in (every rule id once) |
 | `set_series_amount` | write | A recurring item's new amount from a date on (or only up to `to_date`); returns the rows it changed; `dry_run` shows them without saving |
 | `set_series_seasonal` | write | Amounts by month of the year (`{"7-10": 37500, "12-6": 22500}`), with an optional dry run |
+| `suggest_series_amounts` | read | An item's payments over the last `months_back` months (default 12) and suggested amounts (averages, lowest pay, seasonal, same as last year) with the forecast low and end for each; use one with `set_series_amount` or `set_series_seasonal` |
 | `update_debt` | write | Change some of a debt's figures; `get_debts` flags balances older than 35 days (`stale`) |
 | `set_investment_balance` | write | Note an investment account's balance for a date (today when left out); an older date fills the history |
 | `list_changes` | write | What changed after a cursor (`since`): when, who, action, item id; `get_summary` has `last_change` |
 | `list_reconciliations` | read | Applied reconciliations, newest first |
 | `get_reconciliation` | read | What one reconciliation did: each bank line auto-matched, proposed (and the decision), tracked or unknown with the reason |
 | `undo_reconciliation` | write | Undo the newest reconciliation (refused when a row it touched or the balance changed since) |
+| `reopen_row` | write | Open again one row a past reconciliation cleared; the bank line stays reconciled and the balance is unchanged (`dry_run` first) |
+| `list_trash` | read | Deleted items kept for 30 days |
+| `restore_from_trash` | write | Put a deleted item back exactly (a recurring item with its rows) |
 
 A read-only token does not see the write tools. A tool that fails (an unknown id, a bad amount) returns a
 result with `isError: true` and a plain message.
@@ -183,12 +187,16 @@ the forecast. Errors are
 | `POST /api/v1/rules/order` | write | `{"ids": [...]}`, every rule id once |
 | `POST /api/v1/series/{id}/amount` | write | `{"amount", "from_date", "to_date"?, "expected_amount"?, "dry_run"?}` |
 | `POST /api/v1/series/{id}/seasonal` | write | `{"months": {"7-10": 37500}, "from_date"?, "dry_run"?}` |
+| `GET /api/v1/series/{id}/suggest` | read | `?months_back=12` (1-36): payments and suggested amounts, as `suggest_series_amounts` |
 | `PATCH /api/v1/debts/{id}` | write | Any of balance, apr_bp, payment, minimum, limit, as_of, promo_ends, apr_after_bp, deferred_interest, include_in_payoff, notes; `expected_balance`? |
 | `POST /api/v1/investments/{id}/balance` | write | `{"balance", "as_of"?}` |
 | `GET /api/v1/changes?since=0&limit=100` | write | Changes after the audit entry `since`, oldest first, and a `cursor` |
 | `GET /api/v1/reconciliations` | read | |
 | `GET /api/v1/reconciliations/{id}` | read | Each bank line's outcome (`details` is null for ones applied before 0.14) |
 | `POST /api/v1/reconciliations/{id}/undo` | write | The newest one only |
+| `POST /api/v1/reconciliations/{id}/reopen` | write | `{"row_id", "dry_run"?}`: open one cleared row again |
+| `GET /api/v1/trash` | read | Deleted items kept for 30 days |
+| `POST /api/v1/trash/{id}/restore` | write | Put one back |
 | `GET /api/v1/openapi.json` | read, or signed in | The OpenAPI description of the above |
 
 ```sh
