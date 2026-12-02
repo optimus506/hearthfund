@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-02
+
 ### Added
 - **Suggest amounts.** **Suggest** on Bill setup shows what an item really paid over the last 3 to 24 months: the
   bank lines its rows cleared, bank lines a payee rule sends to it, and card purchases for an item paid with a
