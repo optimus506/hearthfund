@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-06
+
 ### Added
 - **Investment statement PDFs.** Money > Investments > Bring in a file now takes a statement PDF, for plans and
   brokers that offer nothing else. Each ending or total value on it is offered, dated by the day the statement
