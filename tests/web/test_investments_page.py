@@ -160,3 +160,38 @@ def test_file_and_import_refusals(admin):
         r = admin.api('POST', '/investments/import', {'items': items})
         assert r.status_code in (400, 404, 422), (items, r.text)
     assert len(admin.api('GET', '/investments').json()['accounts']) == 1               # a refused import adds nothing
+
+
+def test_a_write_token_can_delete_an_investment_account(admin, anon):  # noqa: F811 - anon is a fixture
+    """A write token can delete an investment account, over REST and MCP."""
+    a = add(admin, 'Old plan', 50000)
+    ro, rw = make_token(admin, 'read'), make_token(admin, 'write', name='Agent')
+    h = {'Authorization': 'Bearer ' + ro}
+    assert anon.delete('/api/v1/investments/' + a, headers=h).status_code == 403
+    h = {'Authorization': 'Bearer ' + rw}
+    assert anon.delete('/api/v1/investments/nope', headers=h).status_code == 404
+    assert anon.delete('/api/v1/investments/' + a, headers=h).status_code == 200
+    assert admin.api('GET', '/investments').json()['accounts'] == []
+    b = add(admin, 'Other plan', 1000)
+    assert tool(anon, rw, 'delete_investment', investment_id=b)['ok'] is True
+
+
+def test_a_statement_pdf_offers_its_values_and_saves_only_the_one_chosen(admin):
+    """D-110: plans and brokers that only give PDF statements; nothing is stored until a value is chosen."""
+    from pdfmaker import text_pdf
+    pdf = text_pdf(['Example Retirement Plan', 'Statement Period: October 1, 2028 - December 31, 2028',
+                    'Ending Balance $125,134.17'], ['Total Account Value $125,000.00'])
+    r = _file(admin, 'statement.pdf', pdf)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d['kind'] == 'pdf' and [(x['label'], x['points'], x['alternative']) for x in d['readings']] == [
+        ('Ending balance (page 1)', [['2028-12-31', 12513417]], False),
+        ('Total account value (page 2)', [['2028-12-31', 12500000]], True)]
+    assert admin.api('GET', '/investments').json()['accounts'] == []            # nothing stored by reading it
+    assert _file(admin, 'statement.pdf', b'Date,Balance\n2029-01-01,5\n').status_code == 415   # not a PDF inside
+    assert _file(admin, 'statement.csv', pdf).status_code == 415                                 # a PDF named .csv
+    assert 'no text to read' in _file(admin, 'scan.pdf', text_pdf([])).json()['message']
+    r = admin.api('POST', '/investments/import', {'items': [{'name': 'Work plan', 'points': [
+        {'as_of': '2028-12-31', 'balance': 12513417}]}]})
+    assert r.status_code == 200, r.text
+    assert admin.api('GET', '/investments').json()['accounts'][0]['balance'] == 12513417

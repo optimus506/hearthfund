@@ -500,3 +500,37 @@ def test_bill_and_row_notes(admin):
     assert admin.api('POST', '/rows/nope/note', {'note': 'x'}).status_code == 404
     assert admin.api('POST', '/rows/%s/note' % rid, {'note': 'x' * 301}).status_code == 400
     assert 'row.note' in [a['action'] for a in admin.api('GET', '/audit').json()['entries']]
+
+
+def test_payoff_settings_are_kept_with_the_household(admin, tmp_path):
+    """D-112: the payoff plan's settings are the household's (not one browser's), and the extra can follow a line."""
+    from hbudget.db import connection, repo
+    admin.api('POST', '/accounts', {'name': 'Card A', 'kind': 'credit_card', 'balance': 300000, 'apr_bp': 2000,
+                                    'payment': 20000})
+    line = {'name': 'Extra for bills', 'kind': 'spending', 'amount': 15000,
+            'schedule': {'cadence': 'monthly', 'start': '2029-03-05', 'day': 5}}
+    sid = admin.api('POST', '/series', line).json()['id']
+    first = admin.api('GET', '/payoff').json()
+    assert first['settings'] == {'method': 'avalanche', 'include_mortgage': False, 'extra': 0, 'extra_series': None,
+                                 'once': 0, 'once_month': None} and first['extra_steps'] == []
+    assert admin.api('PUT', '/payoff/settings', {'extra_series': 'nope'}).status_code == 400
+    r = admin.api('PUT', '/payoff/settings', {'method': 'snowball', 'extra_series': sid})
+    assert r.status_code == 200, r.text
+    saved = admin.api('GET', '/payoff').json()
+    assert saved['settings']['extra_series'] == sid and saved['extra_line']['name'] == 'Extra for bills'
+    assert saved['method'] == 'snowball' and saved['extra_steps'][0]['amount'] == 15000
+    assert saved['interest_saved'] > 0
+    # the debt-free goal counts down with the same plan, the extra included
+    g = admin.api('PUT', '/goals', {'goals': [{'name': 'Debt-free', 'kind': 'debt_free'}]}).json()['goals'][0]
+    assert g['done_on'] == saved['debt_free_on']
+    # a backup carries them
+    conn = connection.connect(tmp_path / 'hbudget.db')
+    try:
+        text = repo.backup(conn, admin.hid, app_version='t')
+    finally:
+        conn.close()
+    assert 'extra_series: ' + sid in text and 'method: snowball' in text
+    # the line is deleted: the plan says so and uses the fixed amount
+    assert admin.api('DELETE', '/series/' + sid).status_code == 200
+    gone = admin.api('GET', '/payoff').json()
+    assert gone['extra_line_missing'] is True and gone['extra_steps'] == []

@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
+from hbudget.core import cards
 from hbudget.core.ledger import generate, horizon_end, regenerate_series
 from hbudget.core.models import (
     Account,
@@ -37,6 +38,7 @@ from hbudget.core.models import (
     LedgerRow,
     Milestone,
     PayeeRule,
+    PayoffSettings,
     ReconcileSettings,
     RowState,
     RuleKind,
@@ -48,7 +50,7 @@ from hbudget.core.models import (
 )
 from hbudget.core.recurrence import occurrences
 from hbudget.core.trash import TRASH_DAYS, Trashed
-from hbudget.io import ImportProblem, billsystem
+from hbudget.io import ImportProblem, billsystem, clean_filename
 from hbudget.io.bank import MappingProfile
 
 from .connection import transaction
@@ -107,6 +109,7 @@ __all__ = [
     'redate_card_txns',
     'remove_member',
     'rename_household',
+    'resort_card_txns',
     'save_budget',
     'save_extras',
     'save_notes',
@@ -271,7 +274,8 @@ def _settings_json(s: Settings) -> str:
                'milestones': [{**asdict(m), 'on': m.on.isoformat()} for m in s.milestones],
                'not_recurring': [list(x) for x in s.not_recurring],
                'alert_snoozes': [[c, k, d.isoformat()] for c, k, d in s.alert_snoozes],
-               'card_transfers_on_payday': s.card_transfers_on_payday})
+               'card_transfers_on_payday': s.card_transfers_on_payday,
+               'payoff': {**asdict(s.payoff), 'once_month': _iso(s.payoff.once_month)}})
 
 
 def _settings(raw: str, currency: str) -> Settings:
@@ -293,7 +297,9 @@ def _settings(raw: str, currency: str) -> Settings:
                     not_recurring=tuple((str(s), str(p)) for s, p in d.get('not_recurring', [])),
                     alert_snoozes=tuple((str(c), str(k), date.fromisoformat(on))
                                         for c, k, on in d.get('alert_snoozes', [])),
-                    card_transfers_on_payday=bool(d.get('card_transfers_on_payday', False)))
+                    card_transfers_on_payday=bool(d.get('card_transfers_on_payday', False)),
+                    payoff=PayoffSettings(**{**d.get('payoff', {}), 'once_month': _d(d.get('payoff', {}).get(
+                        'once_month'))}))
 
 
 def _schedule_json(s: Schedule) -> str:
@@ -1142,6 +1148,17 @@ def list_card_txns(conn: sqlite3.Connection, hid: int) -> list[CardTxn]:
                     by_hand=bool(r['by_hand'])) for r in rows]
 
 
+def resort_card_txns(conn: sqlite3.Connection, hid: int, categories: Sequence[CardCategory]) -> int:
+    """Re-sort the stored card purchases with `categories` (cards.recategorise: purchases moved by hand stay put);
+    returns how many changed. Run after anything that changes the card categories."""
+    moves = cards.recategorise(list_card_txns(conn, hid), categories)
+    with transaction(conn):
+        for tid, cat in moves:
+            conn.execute('UPDATE card_txns SET category = ?, by_hand = 0 WHERE household_id = ? AND id = ?',
+                         (cat, hid, tid))
+    return len(moves)
+
+
 def set_card_category(conn: sqlite3.Connection, hid: int, txn_id: str, category: str, *, by_hand: bool) -> bool:
     """Put one stored card purchase in a category; False when there is no such purchase."""
     with transaction(conn):
@@ -1428,11 +1445,12 @@ def save_extras(conn: sqlite3.Connection, hid: int, extras: billsystem.BackupExt
     cents = billsystem._cents
     with transaction(conn):
         for u in extras.uploads:
+            name = str(u.get('filename') or '')
             conn.execute('INSERT INTO uploads (household_id, id, kind, filename, uploaded_at, uploaded_by, rows, '
                          'date_from, date_to, latest_balance, has_balance, hidden, status, note) '
                          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                         (hid, u['id'], u['kind'], u.get('filename') or '', u['uploaded_at'], u.get('uploaded_by'),
-                          int(str(u.get('rows') or 0)), u.get('from'), u.get('to'),
+                         (hid, u['id'], u['kind'], clean_filename(name) if name else '', u['uploaded_at'],
+                          u.get('uploaded_by'), int(str(u.get('rows') or 0)), u.get('from'), u.get('to'),
                           None if u.get('latest_balance') is None else cents(u['latest_balance']),
                           int(bool(u.get('has_balance'))), int(bool(u.get('hidden'))), u['status'],
                           u.get('note') or ''))
@@ -1559,6 +1577,13 @@ def _not_before(s: Series, first: date | None) -> Series:
     return replace(s, schedule=replace(s.schedule, start=first))
 
 
+def _merge_categories(old: Sequence[CardCategory], new: Sequence[CardCategory]) -> tuple[CardCategory, ...]:
+    """Card categories after a merge import: the file's, in the file's order (the first keyword match wins, so the
+    order is part of what the file says, D-113), then the household's others in the order they had."""
+    named = {c.name for c in new}
+    return (*new, *(c for c in old if c.name not in named))
+
+
 def _merge(base: Budget, incoming: Budget, *, today: date) -> Budget:
     def upsert(old: Sequence[Any], new: Sequence[Any], key: str) -> tuple[Any, ...]:
         out = {getattr(x, key): x for x in old}
@@ -1583,7 +1608,7 @@ def _merge(base: Budget, incoming: Budget, *, today: date) -> Budget:
         series.append(s)
     b = replace(base, series=tuple(series), rules=upsert(base.rules, incoming.rules, 'id'),
                 accounts=upsert(base.accounts, incoming.accounts, 'id'),
-                card_categories=upsert(base.card_categories, incoming.card_categories, 'name'),
+                card_categories=_merge_categories(base.card_categories, incoming.card_categories),
                 flow_groups=upsert(base.flow_groups, incoming.flow_groups, 'name'))
     for s in incoming.series:
         if s.id in old_ids:

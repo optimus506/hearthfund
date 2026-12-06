@@ -34,7 +34,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        # Pull requests in a private repository run one Python version and skip the image job: Actions minutes
+        # are metered there. Pushes to main, releases, the weekly run and public repositories run everything.
+        python: ${{ fromJSON((github.event_name == 'pull_request' && github.event.repository.private) && '["3.13"]' || '["3.12", "3.13"]') }}
     env:
       PY: python
     steps:
@@ -61,6 +63,7 @@ jobs:
 
   image:
     name: Image (amd64 + arm64), container tests, vulnerability scan
+    if: ${{ !(github.event_name == 'pull_request' && github.event.repository.private) }}
     runs-on: ubuntu-latest
     needs: test
     env:

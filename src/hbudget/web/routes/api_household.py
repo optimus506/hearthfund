@@ -1243,7 +1243,7 @@ def investment_delete(account_id: str, m: Editor) -> dict[str, Any]:
     return {'ok': True}
 
 
-INVEST_EXT = ('.csv', '.ods', '.xlsx', '.ofx', '.qfx')
+INVEST_EXT = ('.csv', '.ods', '.xlsx', '.ofx', '.qfx', '.pdf')
 
 
 @router.post('/investments/file')
@@ -1258,13 +1258,14 @@ async def investment_file(request: Request, m: Editor, file: Annotated[UploadFil
         raise ApiError(400, 'import', str(e)) from None
     mine = {a.name.casefold(): a.id for a in investments.held(load(m).accounts)}
     skipped = got.skipped
-    readings = []
+    readings: list[dict[str, Any]] = []
     for r in got.readings:
         ok = [(d or m.today, v) for d, v in r.points if v >= 0 and (d is None or d <= m.today)]
         skipped += len(r.points) - len(ok)
         pts = investments.thin(ok, m.today)
         if pts:
             readings.append({'label': r.label, 'dated': all(d is not None for d, _ in r.points),
+                             'alternative': got.kind == 'pdf' and bool(readings),   # a PDF's other values
                              'points': [[d.isoformat(), v] for d, v in pts], 'found': len(ok),
                              'holdings': r.holdings, 'cash': r.cash, 'match': mine.get(r.label.casefold())})
     if not readings:
@@ -1319,22 +1320,54 @@ def investment_import(body: InvestmentImport, m: Editor) -> dict[str, Any]:
 class PayoffBody(Body):
     method: Literal['avalanche', 'snowball'] = 'avalanche'
     extra: Money = 0
+    # the extra each month follows this budget line's amount in that month instead of `extra` (D-112)
+    extra_series: Annotated[str, Field(min_length=1, max_length=120)] | None = None
     once: Money = 0
     once_month: Annotated[str, Field(pattern=r'^\d{4}-\d{2}$')] | None = None
     include_mortgage: bool = False
 
+    def settings(self) -> models.PayoffSettings:
+        once_month = None
+        if self.once_month:
+            y, mo = (int(x) for x in self.once_month.split('-'))
+            if not 1 <= mo <= 12:
+                raise ApiError(400, 'invalid', 'once_month must be YYYY-MM.')
+            once_month = date(y, mo, 1)
+        return models.PayoffSettings(self.method, self.include_mortgage, self.extra, self.extra_series, self.once,
+                                     once_month)
+
+
+def payoff_json(b: Budget, today: date, ps: models.PayoffSettings | None = None) -> dict[str, Any]:
+    """The plan with `ps` (else the household's saved settings), and the settings it used."""
+    ps = ps or b.settings.payoff
+    p, missing = payoff.plan_for(b, today=today, settings=ps)
+    line = b.series_by_id().get(ps.extra_series) if ps.extra_series else None
+    return {**views.payoff(p), 'settings': views.payoff_settings(ps),
+            'extra_line': {'id': line.id, 'name': line.name} if line else None, 'extra_line_missing': missing}
+
 
 @router.post('/payoff')
 def payoff_plan(body: PayoffBody, m: Viewer) -> dict[str, Any]:
-    once_month = None
-    if body.once_month:
-        y, mo = (int(x) for x in body.once_month.split('-'))
-        if not 1 <= mo <= 12:
-            raise ApiError(400, 'invalid', 'once_month must be YYYY-MM.')
-        once_month = date(y, mo, 1)
-    p = payoff.plan(load(m).accounts, method=body.method, extra=body.extra, once=body.once, once_month=once_month,
-                    include_mortgage=body.include_mortgage, today=m.today)
-    return views.payoff(p)
+    """The plan with the settings sent (what the page shows while someone types); nothing is saved."""
+    return payoff_json(load(m), m.today, body.settings())
+
+
+@router.get('/payoff')
+def payoff_saved(m: Viewer) -> dict[str, Any]:
+    """The plan with the household's saved payoff settings."""
+    return payoff_json(load(m), m.today)
+
+
+@router.put('/payoff/settings')
+def payoff_settings(body: PayoffBody, m: Editor) -> dict[str, Any]:
+    """Keep the payoff settings with the household (D-112), so every browser, the debt-free goal and agents use them."""
+    ps = body.settings()
+
+    def fn(b: Budget) -> Budget:
+        if ps.extra_series and ps.extra_series not in b.series_by_id():
+            raise ApiError(400, 'invalid', 'No such budget line.')
+        return replace(b, settings=replace(b.settings, payoff=ps))
+    return payoff_json(edit(m, 'payoff.settings', fn), m.today)
 
 
 # ---------------------------------------------------------------- reports
@@ -1455,12 +1488,7 @@ class CategoriesBody(Body):
 
 def resort_card(m: Member, cats: tuple[CardCategory, ...]) -> int:
     """Re-sort the stored card purchases with the categories as they now are; returns how many changed."""
-    moves = cards.recategorise(repo.list_card_txns(m.conn, m.hid), cats)
-    with transaction(m.conn):
-        for tid, cat in moves:
-            m.conn.execute('UPDATE card_txns SET category = ?, by_hand = 0 WHERE household_id = ? AND id = ?',
-                           (cat, m.hid, tid))
-    return len(moves)
+    return repo.resort_card_txns(m.conn, m.hid, cats)
 
 
 @router.put('/card/categories')
@@ -1476,8 +1504,7 @@ def card_categories(body: CategoriesBody, m: Editor) -> dict[str, Any]:
             c.has_own_rows, tuple(dict.fromkeys(cards.store(x) for x in c.merchants)) if c.merchants is not None
             else had.get(c.name, ())) for c in body.categories))
     b = edit(m, 'card.categories', fn)
-    resort_card(m, b.card_categories)
-    return {'ok': True}
+    return {'ok': True, 'resorted': resort_card(m, b.card_categories)}
 
 
 CardWindow = Literal['all', 'recent']
@@ -1685,8 +1712,10 @@ def rules_pack(body: PackBody, m: Editor) -> dict[str, Any]:
         def fn(b: Budget) -> Budget:
             seen.append(rulepack.apply(b, pack))
             return seen[-1].budget
-        edit(m, 'rule.pack', fn)
+        nb = edit(m, 'rule.pack', fn)
         out = seen[-1]
+        if out.categories:              # new card categories may take purchases that were in Other
+            resort_card(m, nb.card_categories)
     return {'pack': pack.name, 'dry_run': body.dry_run, 'kept': out.kept, 'groups': list(out.groups),
             'categories': list(out.categories),
             'added': [{'id': r.id, 'name': r.name, 'kind': str(r.kind), 'clears': list(names)}
@@ -1913,6 +1942,8 @@ def check_upload(data: bytes, name: str, limit: int) -> tuple[bytes, str]:
         raise ApiError(415, 'type', 'The file content does not match its name.')
     if ext in ('.ofx', '.qfx') and b'OFX' not in data[:4096].upper():
         raise ApiError(415, 'type', 'This does not look like an OFX file.')
+    if (ext == '.pdf') != (b'%PDF-' in data[:1024]):
+        raise ApiError(415, 'type', 'The file content does not match its name.')
     return data, clean_filename(name)
 
 
@@ -1970,6 +2001,7 @@ async def import_billsystem(request: Request, m: Owner, file: Annotated[UploadFi
         raise ApiError(400, 'confirm', 'Restoring a backup replaces everything in this household, including its bank '
                                        'history. Type the household name to confirm.')
     taken = True
+    resorted = 0
     if bs.extras is not None:
         # a full backup restores everything (history included) into the emptied household
         bs = repo.import_bill_system(m.conn, m.hid, data, name, today=m.today, user_id=m.user_id, mode='replace')
@@ -1982,9 +2014,12 @@ async def import_billsystem(request: Request, m: Owner, file: Annotated[UploadFi
             nb, took = billimport.combine(old, bs, mode, set_balance=set_bal, today=m.today)
             result.append(took)
             return nb
+        before = load(m).card_categories
         nb = edit(m, 'import.' + mode, fn)
         taken = result[0]
-    return {'dry_run': False, 'counts': _counts(nb), 'warnings': list(bs.warnings),
+        if nb.card_categories != before:   # purchases already stored follow the imported card categories
+            resorted = resort_card(m, nb.card_categories)
+    return {'dry_run': False, 'counts': _counts(nb), 'warnings': list(bs.warnings), 'card_resorted': resorted,
             'balance': {'taken': taken, 'start_balance': nb.start_balance, 'as_of': views.iso(nb.as_of)},
             'forecast': views.forecast_readout(fc.compute(nb, today=m.today), today=m.today)}
 

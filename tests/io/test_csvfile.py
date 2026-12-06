@@ -51,3 +51,31 @@ def test_read_csv_empty_and_name() -> None:
         csvfile.read_csv(b'\n\n', 'x.csv')
     sheet = csvfile.read_csv(b'a,b\n1,2\n', 'folder/bank.csv')
     assert sheet.name == 'bank.csv' and sheet.rows[1][1].text == '2'
+
+
+# ---------------------------------------------------------------- lines above the header
+
+PREAMBLE = (b'Example Card Services\n'
+            b'Account Number: XXXXXXXX1234\n'
+            b'Account Balance as of December 01 2029:,$1,234.56\n'
+            b'\n'
+            b'Transaction Date,Description,Category,Amount\n'
+            b'11/30/2029,CORNER MARKET,DEBIT,-40.00\n'
+            b'11/29/2029,BISTRO,DEBIT,-25.00\n')
+
+
+def test_read_export_skips_lines_above_the_header() -> None:
+    from hbudget.io.csvfile import read_export
+    rows = read_export(PREAMBLE)
+    assert rows[0] == ['Transaction Date', 'Description', 'Category', 'Amount'] and len(rows) == 3
+
+
+def test_skip_preamble_leaves_a_plain_file_and_small_files_alone() -> None:
+    from hbudget.io.csvfile import skip_preamble
+    plain = [['Date', 'Amount'], ['2029-01-01', '1.00'], ['2029-01-02', '2.00']]
+    assert skip_preamble(plain) == plain
+    assert skip_preamble([['only']]) == [['only']]
+    # a header further down than MAX_PREAMBLE lines is not looked for: the file is read as it is
+    far = [['note %d' % i] for i in range(12)] + [['Date', 'Amount'], ['2029-01-01', '1.00']]
+    assert skip_preamble(far) == far
+

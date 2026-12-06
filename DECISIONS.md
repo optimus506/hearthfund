@@ -1327,3 +1327,58 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   it, and a write outside `save_budget` would not. Reopening a row by undoing and redoing the reconciliation:
   the later reconciliations would have to go too. Soft-delete flags on each table: every query would need to
   skip them.
+
+## D-110 Investment statement PDFs read with pypdf, text only (2026-12-06)
+- **Decision:** Money > Investments > Bring in a file accepts a statement PDF. `pypdf` (pure Python, BSD) extracts
+  the text of at most the first 12 pages (400,000 characters); nothing is rendered and no fonts, images, forms
+  or scripts are run. From the text come only the amounts on lines naming an ending or total value (best label
+  first, at most 8) and the statement's end date (the end of the first period range, else an "as of" date). Each
+  value is offered, dated by that day, in the same review as the other files: nothing is stored until one is
+  chosen; the page picks the best one and leaves the rest out. A PDF locked with a user password, a scanned PDF
+  (no text) and one that does not parse are refused with a message; any parser error becomes "could not be read",
+  and the read runs under the upload time limit. A file named .pdf must start like one, and the other way round.
+- **Why:** The second household's plan administrator and broker offer statements only as PDF, so their
+  values were typed by hand.
+- **Alternatives:** Plaid Investments or the broker's OFX ("Download for Quicken"), already supported, are better
+  where offered and should be tried first. OCR for scans: a large native dependency for a rare case. A PDF
+  library with rendering (PyMuPDF, pdfminer layout analysis): more code and attack surface than text extraction
+  needs. Recognising each provider's layout: brittle and needs real statements in the repository, which the
+  privacy rules forbid.
+
+## D-111 A Plaid card posting matches a file purchase up to 3 days away (2026-12-06)
+- **Decision:** A Plaid card posting with no file purchase on the same date and amount takes an unclaimed one of
+  the same amount whose date (purchase or posting) is within 3 days of Plaid's posted or authorized date, from a
+  file that reaches the day the purchase was made (the authorized date, else 3 days before it posted). Pairs with
+  a word in common in the description go first, then the nearest dates. Bank postings still match on the exact
+  date. Purchases stored twice before this are folded into the file's copy when the server starts.
+- **Why:** Some card exports date a purchase by the day it was made while Plaid dates it by the day it posted, so
+  switching such a card from file uploads to Plaid added the overlap a second time, and purchases cannot be
+  deleted on the Card page.
+- **Alternatives:** Matching on the description alone: Plaid's and the export's descriptions often differ. A
+  "same purchase" action for the person: still wanted for the rare miss, but the sync should not make the mess.
+  Recording which card each file purchase came from: a migration for a risk the 3-day window barely widens.
+
+## D-112 Payoff settings are kept with the household; the extra can follow a budget line (2026-12-06)
+- **Decision:** The payoff plan's method, mortgage choice, extra each month (a fixed amount or a budget line it
+  follows) and one-time extra are household settings (`Settings.payoff`), saved when an editor changes them and
+  carried in backups. A followed line gives the extra month by month: its rows in that month (a removed row
+  counts 0, a changed amount counts as changed) and, past the rows made so far, its schedule. The debt-free goal
+  and the API/MCP payoff plan use the saved settings unless others are given. A browser's settings from before
+  move to the household once.
+- **Why:** The settings lived in each browser, so the plan differed between browsers and started at 0 elsewhere,
+  and one flat extra could not show a household that budgets a monthly extra which steps up on a date.
+- **Alternatives:** Keeping the browser storage and saving only the chosen line: settings split in two places.
+  A schedule of extra amounts typed on the Debts page: the budget already holds it.
+
+## D-113 Card category order: Up/Down on the Card page, the file's order on a merge import (2026-12-06)
+- **Decision:** The first category with a matching keyword wins, so the order is part of the categories: the Card
+  page moves a category up or down (then Save), and a merge import puts the file's categories first, in the
+  file's order, then the household's others. An import that changes the categories, and a rule pack that adds
+  some, re-sort the purchases already stored (purchases moved by hand stay). Write tokens can save the ordered list
+  (`PUT /api/v1/card/categories`, `set_card_categories`).
+- **Why:** A category added later always went last, so a general keyword in an older one (a hotel word in a
+  vacation category) always won over a specific newer one, and an import's new categories did not reach the
+  purchases already stored until someone pressed Save.
+- **Alternatives:** Longest keyword wins: surprising when a short word is the specific one. Drag and drop: more
+  script for the same result, and harder with a keyboard.
+

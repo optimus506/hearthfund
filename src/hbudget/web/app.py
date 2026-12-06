@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from hbudget import __version__
 from hbudget.core.reconcile import ReconcileError
 from hbudget.db import connection, migrate, repo, users
+from hbudget.db import plaid as plaid_db
 from hbudget.io import ImportProblem
 
 from .config import Settings
@@ -97,6 +98,8 @@ def _start(settings: Settings) -> None:
             bank, card = repo.merge_duplicate_txns(conn, h.id)
             if bank or card:
                 log.info('household %d: merged %d bank and %d card postings stored twice', h.id, bank, card)
+            if doubled := plaid_db.merge_card_doubles(conn, h.id):    # D-111: Plaid copies of a file's purchases
+                log.info('household %d: merged %d card purchases Plaid had added twice', h.id, doubled)
         _first_run(conn, settings)
     finally:
         conn.close()

@@ -297,7 +297,7 @@ def test_mcp_handshake_and_tools(admin, anon):
         'reconcile_apply', 'delete_upload', 'set_series_details', 'add_series', 'sync_bank',
         'add_rule', 'update_rule', 'delete_rule',
         'reorder_rules', 'set_series_amount', 'set_series_seasonal', 'update_debt', 'list_changes',
-        'set_investment_balance',
+        'set_investment_balance', 'delete_investment', 'set_card_categories',
         'undo_reconciliation', 'set_merchant_category', 'set_purchase_category', 'hide_recurring_charge',
         'set_bill_note', 'set_bill_labels', 'upload_removal', 'reopen_row', 'restore_from_trash'}
     assert 'get_reconciliation' in read_tools
@@ -305,7 +305,8 @@ def test_mcp_handshake_and_tools(admin, anon):
     assert all_tools['reconcile_preview']['annotations']['readOnlyHint'] is True
     assert all_tools['set_bill_status']['annotations']['readOnlyHint'] is False
     assert {n for n, x in all_tools.items() if x['annotations']['destructiveHint']} == {
-        'remove_row', 'reconcile_apply', 'delete_upload', 'delete_rule', 'undo_reconciliation'}
+        'remove_row', 'reconcile_apply', 'delete_upload', 'delete_rule', 'undo_reconciliation', 'delete_investment',
+        'set_card_categories'}
     assert all(t['inputSchema']['additionalProperties'] is False for t in all_tools.values())
 
 
@@ -827,3 +828,21 @@ def test_bank_connection_on_a_server_without_plaid(admin, anon):
     assert {k: v for k, v in tool(anon, ro, 'get_bank_connection').items() if k != 'note'} == off
     assert get(anon, '/bank-connection', ro).json() == off
     assert 'no bank connection' in tool(anon, make_token(admin, 'write', name='w'), 'sync_bank')
+
+
+def test_the_payoff_plan_for_agents_uses_the_saved_settings(admin, anon):
+    """D-112: with no arguments an agent sees the Debts page's plan; an argument is used in place of the saved one."""
+    admin.api('POST', '/accounts', {'name': 'Card A', 'kind': 'credit_card', 'balance': 300000, 'apr_bp': 2000,
+                                    'payment': 20000})
+    line = {'name': 'Extra for bills', 'kind': 'spending', 'amount': 15000,
+            'schedule': {'cadence': 'monthly', 'start': '2029-03-05', 'day': 5}}
+    sid = admin.api('POST', '/series', line).json()['id']
+    assert admin.api('PUT', '/payoff/settings', {'extra_series': sid}).status_code == 200
+    t = make_token(admin, 'read')
+    saved = get(anon, '/debts/payoff', t).json()
+    assert saved['extra_line']['id'] == sid and saved['extra_steps'][0]['amount'] == 15000
+    fixed = post(anon, '/debts/payoff', t, {'extra': 0}).json()          # a fixed extra replaces the line
+    assert fixed['extra_line'] is None and fixed['interest_saved'] == 0
+    assert tool(anon, t, 'get_payoff_plan')['extra_line']['id'] == sid
+    assert tool(anon, t, 'get_payoff_plan', method='snowball')['settings']['extra_series'] == sid
+    assert admin.api('GET', '/payoff').json()['settings']['extra_series'] == sid   # nothing saved by an agent

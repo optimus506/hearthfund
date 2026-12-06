@@ -35,10 +35,12 @@
   <div class="form">
     <div class="field"><label for="pMethod">Method</label><select id="pMethod"><option value="avalanche">Highest interest first</option><option value="snowball">Smallest balance first</option></select></div>
     <div class="field"><label for="pMortgage">Mortgage</label><select id="pMortgage"><option value="out">Leave out of plan</option><option value="in">Include in plan</option></select></div>
-    <div class="field"><label for="pExtra">Extra each month</label><input id="pExtra" type="text" inputmode="decimal" value="0"></div>
+    <div class="field"><label for="pExtraFrom">Extra each month comes from</label><select id="pExtraFrom"><option value="">A fixed amount</option></select></div>
+    <div class="field" id="pExtraField"><label for="pExtra">Extra each month</label><input id="pExtra" type="text" inputmode="decimal" value="0"></div>
     <div class="field"><label for="pOnce">One-time extra</label><input id="pOnce" type="text" inputmode="decimal" value="0"></div>
     <div class="field"><label for="pOnceM">In month</label><input id="pOnceM" type="month"></div>
   </div>
+  <p class="muted small" id="pSaved" role="status" aria-live="polite"></p>
   <div id="payoff"></div>
 </section>
 {% endblock %}

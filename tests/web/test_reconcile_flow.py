@@ -163,3 +163,24 @@ def test_security_headers_and_health(admin, app):
     bad = Client(app, base_url='http://evil.example')
     assert bad.get('/healthz').status_code == 400       # TrustedHost blocks DNS rebinding
     assert Client(app).get('/api/h/%d/summary' % admin.hid).status_code == 401
+
+
+def test_a_card_export_with_lines_above_its_header(admin):
+    """Some card exports start with lines about the account; the upload finds the header below them."""
+    data = (b'Example Card Services\nAccount Number: XXXXXXXX1234\n'
+            b'Account Balance as of March 06 2029:,$65.00\n\n'
+            b'Transaction Date,Description,Amount\n03/02/2029,CORNER MARKET,-40.00\n03/04/2029,BISTRO,-25.00\n')
+    r = upload(admin, 'card.csv', data, kind='card')
+    assert r.status_code == 200, r.text
+    d = r.json()
+    # no saved layout yet: the mapping form is offered the real header, and the mapped file reads below it
+    assert d['needs_mapping'] and d['header'] == ['Transaction Date', 'Description', 'Amount']
+    m = {'date_col': 'Transaction Date', 'amount_col': 'Amount', 'description_cols': ['Description']}
+    r = admin.api('POST', '/uploads/%s/mapping' % d['id'], {'mapping': m, 'save_as': 'Example card'})
+    assert r.status_code == 200, r.text
+    assert dict(admin.api('GET', '/card').json()['summary']['by_category'])['Other'] == 6500
+    # the next export with the same layout is read with the saved one, lines above the header and all
+    again = upload(admin, 'card2.csv', data.replace(b'BISTRO,-25.00', b'BISTRO,-25.00\n03/05/2029,KIOSK,-5.00'),
+                   kind='card').json()
+    assert not again.get('needs_mapping') and again['status'] == 'imported', again
+    assert dict(admin.api('GET', '/card').json()['summary']['by_category'])['Other'] == 7000

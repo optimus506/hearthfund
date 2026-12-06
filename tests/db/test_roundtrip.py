@@ -123,3 +123,23 @@ def test_rules_naming_a_row_or_a_deleted_item_survive_a_restore(conn: sqlite3.Co
     assert [w for w in result.warnings if 'Payee rule' in w] == [
         'Payee rule Old gym points at "old-gym", which is not in the file (deleted?). It is kept, and matches '
         'nothing until an item with that id or name is back.']
+
+
+def test_upload_names_with_spaces_and_signs_survive_a_restore(conn: sqlite3.Connection) -> None:
+    """Names kept as uploaded through the API (spaces, "#", brackets) made a backup its restore refused."""
+    uid, hid = _populate(conn)
+    name = 'Card #XXXX (Dec) export.csv'
+    repo.create_upload(conn, hid, upload_id='c2', kind='card', filename=name, uploaded_by='admin', rows=0,
+                       date_from=None, date_to=None, latest_balance=None, has_balance=False, now=STAMP)
+    for fmt in ('yaml', 'json'):
+        text = repo.backup(conn, hid, fmt=fmt, app_version='0.1.0', exported_at=STAMP)  # type: ignore[arg-type]
+        fresh = repo.create_household(conn, 'Fresh ' + fmt)
+        repo.import_bill_system(conn, fresh, text.encode(), 'b.' + fmt, today=TODAY, user_id=uid)
+        assert repo.get_upload(conn, fresh, 'c2').filename == name  # type: ignore[union-attr]
+    # a hand-edited backup with a folder or odd signs in a name is cleaned, never refused or kept as a path
+    doc = billsystem.parse(repo.backup(conn, hid, app_version='t', exported_at=STAMP).encode())
+    doc['backup']['uploads'][0]['filename'] = '../x/<bad>name.csv'  # type: ignore[index]
+    fresh = repo.create_household(conn, 'Fresh odd')
+    repo.import_bill_system(conn, fresh, billsystem.dump_json(doc).encode(), 'b.json', today=TODAY, user_id=uid)
+    uid0 = doc['backup']['uploads'][0]['id']  # type: ignore[index]
+    assert repo.get_upload(conn, fresh, uid0).filename == 'bad_name.csv'  # type: ignore[union-attr]

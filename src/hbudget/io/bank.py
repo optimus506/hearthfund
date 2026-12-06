@@ -18,7 +18,7 @@ from hbudget.core.rules import compile_safe, safe_search
 from hbudget.core.textmask import mask
 
 from . import ImportProblem
-from .csvfile import read_rows
+from .csvfile import read_export, read_rows, skip_preamble
 from .workbook_import import WorkbookMapping, parse_date
 
 __all__ = ['BUILTIN_PROFILES', 'BankFile', 'BankMapping', 'MappingProfile', 'detect_profile', 'finish',
@@ -175,7 +175,9 @@ def _column(header: Sequence[str], name: str | None, ignore: set[str]) -> int | 
 
 def _parse(data: bytes, mapping: BankMapping) -> tuple[list[tuple[int, date, Cents, str, Cents | None, str, str]], int]:
     """(line, posted, amount, masked description, balance, category, id or '') per posted row, and the ignored count."""
-    rows = read_rows(data)
+    raw = read_rows(data)
+    rows = skip_preamble(raw)
+    above = len(raw) - len(rows)      # lines above the header, so error line numbers stay right
     if not rows:
         raise ImportProblem('The file has no transactions.')
     header, body = rows[0], rows[1:]
@@ -198,7 +200,7 @@ def _parse(data: bytes, mapping: BankMapping) -> tuple[list[tuple[int, date, Cen
     def get(row: list[str], i: int | None) -> str:
         return row[i] if i is not None and i < len(row) else ''
 
-    for line, row in enumerate(body, 2):
+    for line, row in enumerate(body, 2 + above):
         if i_status is not None and _norm(get(row, i_status)) not in posted_values:
             ignored += 1
             continue
@@ -300,7 +302,7 @@ def read_card(data: bytes, filename: str, mapping: BankMapping | None, categorie
         rows = [(t, '') for t in bank.txns]
     else:
         if mapping is None:
-            header = read_rows(data)[:1]
+            header = read_export(data)[:1]
             prof = detect_profile(header[0] if header else [], ())
             if prof is None or not isinstance(prof.mapping, BankMapping):
                 raise ImportProblem('The card export layout is not recognised; map its columns first.')

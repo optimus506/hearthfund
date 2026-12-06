@@ -9,6 +9,47 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Investment statement PDFs.** Money > Investments > Bring in a file now takes a statement PDF, for plans and
+  brokers that offer nothing else. Each ending or total value on it is offered, dated by the day the statement
+  ends; the best one is picked and nothing is saved until you save it. Text PDFs only: a scanned statement has no
+  text to read. Where the broker offers OFX/QFX or the account can be linked with the bank connection, those stay
+  the better way (D-110).
+- **The payoff plan can take its extra from the budget.** On Debts, *Extra each month comes from* can be a budget
+  line instead of a fixed amount: the plan then uses that line's amount in each month, so an extra that steps up
+  on a date, changes by season, or is skipped (0) in a month is counted as it is. The plan says where the extra
+  comes from and how it changes. If the line is deleted, the plan says so and uses the fixed amount.
+- **Payoff settings are kept with the household.** Method, mortgage, the extra (or its budget line) and the
+  one-time extra used to be remembered by each browser; they are now saved for the household when an editor
+  changes them, so every browser shows the same plan. A browser's earlier settings move over the first time an
+  editor opens Debts. The debt-free goal counts down with the same plan, extra included (it used no extra
+  before). `get_payoff_plan` and `/api/v1/debts/payoff` use the saved settings unless others are given, and backups
+  carry them.
+- **Card categories can be put in order.** A purchase goes to the first category, from the top, with a keyword in
+  its description, so a category added later could never win over an older one with a general keyword. The Card
+  page now has **Up** and **Down** for each category (then **Save**). A merge import keeps the order of the
+  categories in its file: those come first, in the file's order, followed by the household's others.
+- **Agents can save card categories and delete an investment account.** `PUT /api/v1/card/categories` and the
+  `set_card_categories` MCP tool save the whole list in order and re-sort the stored purchases;
+  `DELETE /api/v1/investments/{id}` and `delete_investment` remove an investment account. Both need a write token.
+- **Exports with lines above the header are read.** Some card and bank CSV exports start with a few lines about
+  the account before the column names. Up to 10 such lines are now skipped instead of the file being refused, and
+  error messages still name the right line.
+
+### Fixed
+- **Card purchases counted twice after switching a card to Plaid.** Some card exports date a purchase by the day
+  it was made, while Plaid dates it by the day it posted, often 1 to 3 days later. The first sync then added those
+  purchases again. A Plaid card posting with no same-day match now takes a purchase of the same amount from an
+  uploaded file up to 3 days away (one with a word in common in the description first, then the nearest date). A
+  purchase made after the file's last day stays new. Purchases already stored twice are folded into the file's
+  copy when the server starts after upgrading; a category set by hand on the Plaid copy is kept.
+- **Backups with upload names containing spaces or `#` would not restore.** Uploads keep a cleaned version of
+  their file name, which may have spaces, brackets and `#`; the restore refused those names. It now accepts them
+  and cleans every name again as it restores.
+- **Importing card categories now re-sorts the card purchases already stored**, as saving them on the Card page
+  does (purchases moved by hand stay put). `import-bills` says how many changed, and how many would with
+  `--dry-run`. Adding a rule pack that makes new card categories re-sorts too.
+
 ## 1.3.0 - 2026-12-02
 
 ### Added

@@ -11,7 +11,7 @@ from datetime import date
 from .dates import add_months
 from .models import Account, Budget, Goal, Kind, RowState
 from .money import Cents
-from .payoff import NOT_DEBTS, plan
+from .payoff import NOT_DEBTS, plan_for
 
 __all__ = ['GoalProgress', 'monthly_bills', 'progress', 'total_debt']
 
@@ -53,8 +53,8 @@ def progress(budget: Budget, *, today: date) -> list[GoalProgress]:
     out = []
     bills = monthly_bills(budget, today=today)
     debt_now = total_debt(budget.accounts)
-    p = plan(budget.accounts, method='avalanche', today=today) if any(g.kind == 'debt_free'
-                                                                       for g in budget.settings.goals) else None
+    # the countdown uses the household's saved payoff settings, the extra included (D-112)
+    p = plan_for(budget, today=today)[0] if any(g.kind == 'debt_free' for g in budget.settings.goals) else None
     for g in budget.settings.goals:
         months_left = done_on = None
         if g.kind == 'debt_free':

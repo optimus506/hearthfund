@@ -63,7 +63,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `list_expected_items` | read | Money expected to come or go that the bank has not posted |
 | `get_debts` | read | Debts and loans (not checking or savings), with any promo's end date, APR after and deferred interest |
 | `get_investments` | read | Investment accounts: balance, where it comes from (`bank` or `typed`), its change over a month, a quarter, a year and since the start, the total and the total by date. A summary: a change includes money paid in or out |
-| `get_payoff_plan` | read | Debt-free date with avalanche or snowball and an optional extra each month; promo verdicts and warnings |
+| `get_payoff_plan` | read | Debt-free date with the household's saved payoff settings (the Debts page's), or any given in their place: avalanche or snowball, an extra each month or a budget line it follows (`extra_series`); promo verdicts and warnings |
 | `get_report` | read | Money in and out by group, planned or actual |
 | `get_goals` | read | Goals and progress: emergency fund, savings targets, debt-free countdown |
 | `get_checkup` | read | Each bill against what the bank shows |
@@ -108,6 +108,8 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `suggest_series_amounts` | read | An item's payments over the last `months_back` months (default 12) and suggested amounts (averages, lowest pay, seasonal, same as last year) with the forecast low and end for each; use one with `set_series_amount` or `set_series_seasonal` |
 | `update_debt` | write | Change some of a debt's figures; `get_debts` flags balances older than 35 days (`stale`) |
 | `set_investment_balance` | write | Note an investment account's balance for a date (today when left out); an older date fills the history |
+| `set_card_categories` | write | Save the whole list of card categories, in order (the first keyword match wins); one left out is deleted, stored purchases are re-sorted |
+| `delete_investment` | write | Delete an investment account and its balance history (destructive) |
 | `list_changes` | write | What changed after a cursor (`since`): when, who, action, item id; `get_summary` has `last_change` |
 | `list_reconciliations` | read | Applied reconciliations, newest first |
 | `get_reconciliation` | read | What one reconciliation did: each bank line auto-matched, proposed (and the decision), tracked or unknown with the reason |
@@ -150,7 +152,8 @@ the forecast. Errors are
 | `POST /api/v1/expected/{id}/status` | write | `{"status": "open" \| "done"}` |
 | `GET /api/v1/debts` | read | |
 | `GET /api/v1/investments` | read | Balances, changes and the total by date (docs: Money > Investments) |
-| `POST /api/v1/debts/payoff` | read | `{"method": "avalanche" \| "snowball", "extra": 0, "include_mortgage": false}` |
+| `GET /api/v1/debts/payoff` | read | The plan with the household's saved payoff settings (`settings`); `extra_steps` lists the extra from each month it changes |
+| `POST /api/v1/debts/payoff` | read | Any of `{"method": "avalanche" \| "snowball", "extra", "extra_series", "once", "once_month", "include_mortgage"}` used in place of the saved settings; nothing is saved |
 | `GET /api/v1/report?view=planned` | read | `planned`, `actual` (last 12 full months) or `recent` (last 2) |
 | `GET /api/v1/goals` | read | |
 | `GET /api/v1/checkup` | read | |
@@ -190,6 +193,8 @@ the forecast. Errors are
 | `GET /api/v1/series/{id}/suggest` | read | `?months_back=12` (1-36): payments and suggested amounts, as `suggest_series_amounts` |
 | `PATCH /api/v1/debts/{id}` | write | Any of balance, apr_bp, payment, minimum, limit, as_of, promo_ends, apr_after_bp, deferred_interest, include_in_payoff, notes; `expected_balance`? |
 | `POST /api/v1/investments/{id}/balance` | write | `{"balance", "as_of"?}` |
+| `PUT /api/v1/card/categories` | write | `{"categories": [{"name", "keywords"?, "bank_categories"?, "weekly_series"?, "has_own_rows"?, "merchants"?}]}` in order; answers the list and `resorted` |
+| `DELETE /api/v1/investments/{id}` | write | Deletes the account and its balance history |
 | `GET /api/v1/changes?since=0&limit=100` | write | Changes after the audit entry `since`, oldest first, and a `cursor` |
 | `GET /api/v1/reconciliations` | read | |
 | `GET /api/v1/reconciliations/{id}` | read | Each bank line's outcome (`details` is null for ones applied before 0.14) |

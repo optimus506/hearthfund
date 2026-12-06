@@ -42,6 +42,7 @@ from hbudget.core.models import (
     LedgerRow,
     Milestone,
     PayeeRule,
+    PayoffSettings,
     ReconcileSettings,
     RowState,
     RuleKind,
@@ -458,7 +459,35 @@ def _settings(doc: Mapping[str, object]) -> Settings:
                     not_recurring=tuple((str(x['source']), str(x['payee'])) for x in _list(doc, 'not_recurring')),
                     alert_snoozes=tuple((str(x['alert']), str(x['payee']), date.fromisoformat(str(x['since'])))
                                         for x in _list(doc, 'alert_snoozes')),
-                    card_transfers_on_payday=bool(st.get('card_transfers_on_payday', False)))
+                    card_transfers_on_payday=bool(st.get('card_transfers_on_payday', False)),
+                    payoff=_payoff(_obj(st, 'payoff')))
+
+
+def _payoff(d: dict[str, Any]) -> PayoffSettings:
+    month = d.get('once_month')
+    return PayoffSettings(method='snowball' if d.get('method') == 'snowball' else 'avalanche',
+                          include_mortgage=bool(d.get('include_mortgage', False)),
+                          extra=_cents(d.get('extra', 0)), extra_series=str(d['extra_series']) if d.get(
+                              'extra_series') else None, once=_cents(d.get('once', 0)),
+                          once_month=date.fromisoformat(str(month) + '-01') if month else None)
+
+
+def _payoff_doc(p: PayoffSettings) -> dict[str, object]:
+    """The payoff settings that differ from the defaults (nothing for a household that never set them)."""
+    out: dict[str, object] = {}
+    if p.method != 'avalanche':
+        out['method'] = p.method
+    if p.include_mortgage:
+        out['include_mortgage'] = True
+    if p.extra:
+        out['extra'] = _m(p.extra)
+    if p.extra_series:
+        out['extra_series'] = p.extra_series
+    if p.once:
+        out['once'] = _m(p.once)
+    if p.once_month:
+        out['once_month'] = p.once_month.strftime('%Y-%m')
+    return out
 
 
 def _milestone(x: Mapping[str, Any]) -> Milestone:
@@ -835,6 +864,7 @@ def from_budget(budget: Budget, extras: BackupExtras | None, *, exported_at: dat
             'status_colours': {k.value: colours[k] for k in (Status.AUTOPAY, Status.MANUAL) if k in colours},
             **({} if st.celebrate else {'celebrate': False}),
             **({'card_transfers_on_payday': True} if st.card_transfers_on_payday else {}),
+            **({'payoff': po} if (po := _payoff_doc(st.payoff)) else {}),
         },
         'accounts': [_account_doc(a) for a in budget.accounts],
     }

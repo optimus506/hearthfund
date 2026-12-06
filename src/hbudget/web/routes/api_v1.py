@@ -379,6 +379,13 @@ def op_investments(c: Caller) -> dict[str, Any]:
     return hh.investments_list(c.m)
 
 
+def op_delete_investment(c: Caller, investment_id: str) -> dict[str, Any]:
+    """Delete an investment account and its balance history."""
+    require(c, 'editor')
+    with c.writing():
+        return hh.investment_delete(investment_id, c.m)
+
+
 def op_investment_balance(c: Caller, investment_id: str, balance: int, as_of: str | None = None) -> dict[str, Any]:
     """Note an investment account's balance for a date (today when left out)."""
     require(c, 'editor')
@@ -458,11 +465,21 @@ def op_suggest_amounts(c: Caller, series_id: str, months_back: int = 12) -> dict
     return views.suggestions(hh.suggestions_for(c.m, series_id, months_back))
 
 
-def op_payoff(c: Caller, method: str = 'avalanche', extra: int = 0, include_mortgage: bool = False) -> dict[str, Any]:
-    p = hh.payoff_plan(hh.PayoffBody(method=method, extra=extra, include_mortgage=include_mortgage),  # type: ignore[arg-type]
-                       c.m)
+def op_payoff(c: Caller, **change: Any) -> dict[str, Any]:
+    """The payoff plan with the household's saved settings (the Debts page's), each one given in `change` (method,
+    extra, extra_series, once, once_month, include_mortgage) used in its place. Nothing is saved."""
+    b = hh.load(c.m)
+    saved = views.payoff_settings(b.settings.payoff)
+    try:
+        body = hh.PayoffBody.model_validate({**saved, **{k: v for k, v in change.items() if v is not None}})
+    except ValueError as e:
+        raise ApiError(400, 'invalid', 'Refused: %s' % e) from None
+    if 'extra' in change and change['extra'] is not None and 'extra_series' not in change:
+        body = body.model_copy(update={'extra_series': None})       # a fixed extra given replaces a followed line
+    p = hh.payoff_json(b, c.m.today, body.settings())
     return {k: p[k] for k in ('method', 'debt_free_on', 'other_debt_free_on', 'interest_saved', 'months_sooner',
-                              'start', 'promos', 'not_covering', 'excluded')} | {'debts': p['result'].get('debts', [])}
+                              'start', 'promos', 'not_covering', 'excluded', 'settings', 'extra_line',
+                              'extra_line_missing', 'extra_steps')} | {'debts': p['result'].get('debts', [])}
 
 
 def op_report(c: Caller, view: str = 'planned') -> dict[str, Any]:
@@ -506,6 +523,20 @@ def op_card_categories(c: Caller) -> dict[str, Any]:
     """The card categories with their keywords and the stores moved to them; "Other" and "Payment" are built in."""
     b = hh.load(c.m)
     return {'categories': [views.category(x) for x in b.card_categories], 'built_in': [cards.OTHER, cards.PAYMENT]}
+
+
+def op_set_card_categories(c: Caller, categories: list[dict[str, Any]]) -> dict[str, Any]:
+    """Save the whole list of card categories, in order (the first keyword match wins), as the Card page's Save
+    does; stored purchases are re-sorted (hand moves stay). A category left out is deleted; `merchants` left out
+    keeps the stores a category of the same name had."""
+    require(c, 'editor')
+    try:
+        body = hh.CategoriesBody.model_validate({'categories': categories})
+    except ValueError as e:
+        raise ApiError(400, 'invalid', 'Refused: %s' % e) from None
+    with c.writing():
+        out = hh.card_categories(body, c.m)
+    return {**op_card_categories(c), 'resorted': out['resorted']}
 
 
 def op_card_spending(c: Caller, since: str | None = None, until: str | None = None, by: str = 'month',
@@ -665,7 +696,7 @@ def op_upload(c: Caller, filename: str, data: bytes, kind: str = 'bank', profile
         out = limited(c, lambda: rc.ingest(c.m, upload_id, data, name, kind, profile_id))
     if out.get('needs_mapping'):
         from hbudget.io import csvfile
-        header = [h.strip() for h in csvfile.read_rows(data)[0]]
+        header = [h.strip() for h in csvfile.read_export(data)[0]]
         raise ApiError(422, 'needs_mapping', 'No saved layout matches this file\'s columns (%s). Upload it again '
                        'with `mapping` (column names for date_col, description_cols, amount_col or debit_col and '
                        'credit_col, and optionally balance_col, id_col, status_col with posted_values, category_col, '
@@ -983,9 +1014,19 @@ def investment_balance(investment_id: str, body: hh.InvestmentBalance, c: Writer
     return op_investment_balance(c, investment_id, body.balance, body.as_of.isoformat() if body.as_of else None)
 
 
-@router.post('/debts/payoff', summary='A payoff plan (avalanche or snowball) with an optional extra monthly amount')
+@router.delete('/investments/{investment_id}', summary='Delete an investment account and its balance history')
+def investment_delete(investment_id: str, c: Writer) -> dict[str, Any]:
+    return op_delete_investment(c, investment_id)
+
+
+@router.get('/debts/payoff', summary='The payoff plan with the household\'s saved settings')
+def payoff_saved(c: Reader) -> dict[str, Any]:
+    return op_payoff(c)
+
+
+@router.post('/debts/payoff', summary='A payoff plan: the saved settings, with the ones sent used in their place')
 def payoff(body: hh.PayoffBody, c: Reader) -> dict[str, Any]:
-    return op_payoff(c, body.method, body.extra, body.include_mortgage)
+    return op_payoff(c, **body.model_dump(include=body.model_fields_set))
 
 
 @router.get('/report', summary='Where the money goes: planned (the budget) or actual (bank history)')
@@ -1027,6 +1068,11 @@ def card_transfer(card_id: str, c: Reader, through: date | None = None) -> dict[
 @router.get('/card/categories', summary='Card categories, their keywords and the stores moved to them')
 def card_categories(c: Reader) -> dict[str, Any]:
     return op_card_categories(c)
+
+
+@router.put('/card/categories', summary='Save the card categories, in order; stored purchases are re-sorted')
+def set_card_categories(body: hh.CategoriesBody, c: Writer) -> dict[str, Any]:
+    return op_set_card_categories(c, [x.model_dump(exclude_unset=True) for x in body.categories])
 
 
 @router.get('/card/spending', summary='Card spending per category and week or month, with the budgeted plan')

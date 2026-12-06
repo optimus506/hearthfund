@@ -6,10 +6,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from .connection import transaction
@@ -361,15 +362,58 @@ def account_txns(conn: sqlite3.Connection, hid: int, account_id: str, since: dat
             for r in rows if want is None or r['plaid_id'] in want]
 
 
+CARD_DAYS = 3     # a card export may date a purchase this many days away from Plaid's posting (D-111)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r'[a-z]{3,}', text.casefold()))
+
+
+def _card_matches(conn: sqlite3.Connection, hid: int, t: StoredTxn,
+                  claimed: set[str]) -> list[tuple[tuple[int, int, str], str]]:
+    """File-upload card purchases that may be the posting `t`: the same amount, dated (by purchase or posting) within
+    CARD_DAYS of Plaid's posted or authorized date, in a file that reaches the day the purchase was made (Plaid's
+    authorized date, else up to CARD_DAYS before it posted: a later purchase is a new one), not taken by another
+    Plaid posting. Each with a sort key: a word in common first, then the nearest date, then the id."""
+    days = [t.posted] + ([t.authorized] if t.authorized else [])
+    lo, hi = min(days) - timedelta(days=CARD_DAYS), max(days) + timedelta(days=CARD_DAYS)
+    rows = conn.execute(
+        'SELECT c.id, c.posted, c.purchased, c.description FROM card_txns c LEFT JOIN uploads u ON '
+        'u.household_id = c.household_id AND u.id = c.first_upload_id WHERE c.household_id = ? AND c.amount = ? '
+        "AND c.id NOT LIKE 'plaid:%' AND (c.posted BETWEEN ? AND ? OR c.purchased BETWEEN ? AND ?) "
+        'AND (u.date_to IS NULL OR u.date_to >= ?)',
+        (hid, t.amount, lo.isoformat(), hi.isoformat(), lo.isoformat(), hi.isoformat(),
+         (t.authorized or t.posted - timedelta(days=CARD_DAYS)).isoformat())).fetchall()
+    words = _words(t.description)
+    out = []
+    for r in rows:
+        if r[0] in claimed:
+            continue
+        gap = min(abs((d - date.fromisoformat(x)).days) for d in days for x in (r[1], r[2]))
+        if gap <= CARD_DAYS:
+            out.append(((0 if words & _words(r[3]) else 1, gap, r[0]), r[0]))
+    return out
+
+
 def assign_ids(conn: sqlite3.Connection, hid: int, table: str, txns: Sequence[StoredTxn]) -> dict[str, str]:
     """The id each Plaid posting is stored under in `table` (bank_txns or card_txns). A posting the household
     already has from a file upload (same date and amount, not a Plaid id, not claimed by another Plaid posting)
-    keeps that id, so nothing is counted twice; the rest become 'plaid:<id>'. Saved, so it never changes."""
+    keeps that id, so nothing is counted twice; the rest become 'plaid:<id>'. Saved, so it never changes.
+    A card export may carry the purchase date where Plaid has the posting date (D-111), so a card posting with no
+    exact match takes the nearest file purchase of the same amount a few days away (_card_matches); pairs with a
+    word in common and the nearest dates are settled first."""
     if table not in ('bank_txns', 'card_txns'):
         raise ValueError(table)
     out: dict[str, str] = {}
     claimed = {r[0] for r in conn.execute('SELECT txn_id FROM plaid_txns WHERE household_id = ? AND txn_id IS NOT '
                                           'NULL', (hid,))}
+
+    def keep(t: StoredTxn, tid: str) -> None:
+        claimed.add(tid)
+        out[t.plaid_id] = tid
+        conn.execute('UPDATE plaid_txns SET txn_id = ? WHERE household_id = ? AND plaid_id = ?', (tid, hid, t.plaid_id))
+
+    todo = []
     for t in txns:
         if t.txn_id:
             out[t.plaid_id] = t.txn_id
@@ -377,8 +421,59 @@ def assign_ids(conn: sqlite3.Connection, hid: int, table: str, txns: Sequence[St
         cands = [r[0] for r in conn.execute(
             "SELECT id FROM %s WHERE household_id = ? AND posted = ? AND amount = ? AND id NOT LIKE 'plaid:%%' "  # noqa: S608
             'ORDER BY id' % table, (hid, t.posted.isoformat(), t.amount))]
-        tid = next((c for c in cands if c not in claimed), 'plaid:' + t.plaid_id)
-        claimed.add(tid)
-        out[t.plaid_id] = tid
-        conn.execute('UPDATE plaid_txns SET txn_id = ? WHERE household_id = ? AND plaid_id = ?', (tid, hid, t.plaid_id))
+        tid = next((c for c in cands if c not in claimed), None)
+        if tid is None:
+            todo.append(t)
+        else:
+            keep(t, tid)
+    if table == 'card_txns' and todo:
+        pairs = sorted(((key, t.posted, t.plaid_id, tid) for t in todo
+                        for key, tid in _card_matches(conn, hid, t, claimed)))
+        by_id = {t.plaid_id: t for t in todo}
+        for _, _, pid, tid in pairs:
+            if pid not in out and tid not in claimed:
+                keep(by_id[pid], tid)
+    for t in todo:
+        if t.plaid_id not in out:
+            keep(t, 'plaid:' + t.plaid_id)
     return out
+
+
+def merge_card_doubles(conn: sqlite3.Connection, hid: int) -> int:
+    """Fold card purchases a Plaid sync stored a second time before D-111 (the file dated them a day or
+    two away from Plaid) into the file's copy: the Plaid posting points at the file row, the copy's upload links
+    move to it, a category set by hand on the copy is kept, and the copy is deleted. Safe to run again; quick when
+    there are none. Returns how many were folded."""
+    n = 0
+    with transaction(conn, immediate=True):
+        rows = conn.execute('SELECT p.*, c.category, c.by_hand FROM plaid_txns p JOIN card_txns c ON '
+                            'c.household_id = p.household_id AND c.id = p.txn_id WHERE p.household_id = ? '
+                            "AND p.removed = 0 AND p.txn_id LIKE 'plaid:%' ORDER BY p.posted, p.plaid_id",
+                            (hid,)).fetchall()
+        if not rows:
+            return 0
+        claimed = {r[0] for r in conn.execute('SELECT txn_id FROM plaid_txns WHERE household_id = ? AND txn_id IS '
+                                              'NOT NULL', (hid,))}
+        copies = {r['plaid_id']: r for r in rows}
+        stored = [StoredTxn(r['plaid_id'], r['account_id'], r['txn_id'], date.fromisoformat(r['posted']),
+                            date.fromisoformat(r['authorized']) if r['authorized'] else None, r['amount'],
+                            r['description']) for r in rows]
+        pairs = sorted(((key, t.posted, t.plaid_id, tid) for t in stored
+                        for key, tid in _card_matches(conn, hid, t, claimed)))
+        done: set[str] = set()
+        for _, _, pid, tid in pairs:
+            if pid in done or tid in claimed:
+                continue
+            done.add(pid)
+            claimed.add(tid)
+            copy = copies[pid]
+            if copy['by_hand']:
+                conn.execute('UPDATE card_txns SET category = ?, by_hand = 1 WHERE household_id = ? AND id = ? '
+                             'AND by_hand = 0', (copy['category'], hid, tid))
+            conn.execute('INSERT INTO card_upload_txns (household_id, upload_id, txn_id) SELECT household_id, '
+                         'upload_id, ? FROM card_upload_txns WHERE household_id = ? AND txn_id = ? '
+                         'ON CONFLICT DO NOTHING', (tid, hid, copy['txn_id']))
+            conn.execute('UPDATE plaid_txns SET txn_id = ? WHERE household_id = ? AND plaid_id = ?', (tid, hid, pid))
+            conn.execute('DELETE FROM card_txns WHERE household_id = ? AND id = ?', (hid, copy['txn_id']))
+            n += 1
+    return n

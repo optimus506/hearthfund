@@ -1,10 +1,11 @@
 """Investment files (D-103): what an account held on a date, read from a broker's or a plan's export.
 
-Three shapes are read, and only dates and totals come out of any of them:
+Four shapes are read, and only dates and totals come out of any of them:
 
 - an OFX / QFX investment statement: the statement date and the value of the holdings plus the cash;
 - a table with a date column: one balance per date (a history kept in a spreadsheet, or a "value over time" export);
-- a table of holdings without dates (a "positions" export): the holdings' values added up, per account.
+- a table of holdings without dates (a "positions" export): the holdings' values added up, per account;
+- a statement PDF (text, not scanned): its ending or total values and the date it ends (io.statementpdf).
 
 What is bought, sold or held is never kept. An account's label is masked: at most the last four digits stay."""
 from __future__ import annotations
@@ -24,9 +25,10 @@ from .ofx import _amount, _date, _Node, _sgml, _xml
 from .tabular import Cell, read_table
 from .workbook_import import cell_cents, parse_date
 
-__all__ = ['OFX_EXT', 'TABLE_EXT', 'InvestFile', 'Reading', 'read_invest_file']
+__all__ = ['OFX_EXT', 'PDF_EXT', 'TABLE_EXT', 'InvestFile', 'Reading', 'read_invest_file']
 
 OFX_EXT = ('.ofx', '.qfx')
+PDF_EXT = ('.pdf',)
 TABLE_EXT = ('.csv', '.ods', '.xlsx')
 MAX_READINGS = 20          # accounts read out of one file
 HEADER_ROWS = 40           # a broker's export may open with a few lines of text before the table
@@ -49,7 +51,7 @@ class Reading:
 
 @dataclass(frozen=True, slots=True)
 class InvestFile:
-    kind: Literal['statement', 'history', 'positions']
+    kind: Literal['statement', 'history', 'positions', 'pdf']
     readings: tuple[Reading, ...]
     skipped: int = 0                            # rows without a readable date or amount
 
@@ -59,7 +61,17 @@ def read_invest_file(data: bytes, filename: str) -> InvestFile:
     lower = (filename or '').lower()
     if lower.endswith(OFX_EXT) or b'<OFX' in data[:4096].upper():
         return _ofx(data)
+    if lower.endswith(PDF_EXT) or b'%PDF-' in data[:1024]:
+        return _pdf(data)
     return _table(data, filename)
+
+
+def _pdf(data: bytes) -> InvestFile:
+    """A statement PDF (D-110): each ending or total value found is offered on its own, best first, dated by the
+    statement's end; the person picks the one to keep."""
+    from .statementpdf import label, read_statement_pdf
+    day, found = read_statement_pdf(data)
+    return InvestFile('pdf', tuple(Reading(label(f), ((day, f.amount),)) for f in found))
 
 
 # ---------------------------------------------------------------- OFX / QFX

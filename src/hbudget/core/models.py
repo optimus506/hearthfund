@@ -13,7 +13,7 @@ from .money import Cents
 __all__ = [
     'Account', 'AccountKind', 'AlertSettings', 'BankTxn', 'Budget', 'Cadence', 'CapRule', 'CardCategory', 'CardTxn',
     'Cents', 'Direction', 'ExpectedItem', 'FlowGroup', 'Goal', 'Horizon', 'IncomeAlert', 'Kind', 'LedgerRow',
-    'Milestone', 'PayeeRule',
+    'Milestone', 'PayeeRule', 'PayoffSettings',
     'ReconcileSettings', 'RowState', 'RuleKind', 'Schedule', 'Series', 'Settings', 'Severity', 'Status', 'Weekend',
     'WhatIf', 'needs_scheduling', 'row_key', 'row_status', 'slug',
 ]
@@ -216,6 +216,18 @@ class Milestone:
 
 
 @dataclass(frozen=True, slots=True)
+class PayoffSettings:
+    """The Debts page's payoff plan, kept with the household (D-112). `extra_series`: the extra each month follows
+    this budget line's amount in each month (0 in a month it has nothing) instead of the fixed `extra`."""
+    method: str = 'avalanche'        # avalanche | snowball
+    include_mortgage: bool = False
+    extra: Cents = 0
+    extra_series: str | None = None
+    once: Cents = 0
+    once_month: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     currency: str = 'USD'
     week_starts: int = 0
@@ -229,6 +241,7 @@ class Settings:
     # (alert code, payee key, day) an info alert about a payee is set aside until the payee posts in a later month
     alert_snoozes: tuple[tuple[str, str, date], ...] = ()
     card_transfers_on_payday: bool = False   # the forecast moves card-funded rows to checking on payday (D-087)
+    payoff: PayoffSettings = field(default_factory=PayoffSettings)
 
 
 @dataclass(frozen=True, slots=True)

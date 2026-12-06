@@ -28,6 +28,7 @@ from hbudget.core.models import (
     Kind,
     LedgerRow,
     PayeeRule,
+    PayoffSettings,
     RowState,
     Series,
     row_key,
@@ -225,7 +226,14 @@ def payoff(p: PayoffPlan) -> J:
                         'monthly_needed': v.monthly_needed, 'payments_left': v.payments_left,
                         'deferred_interest': v.deferred_interest, 'apr_after_missing': v.apr_after_missing}
                        for v in p.promos],
-            'not_covering': list(p.not_covering), 'excluded': list(p.excluded)}
+            'not_covering': list(p.not_covering), 'excluded': list(p.excluded),
+            'extra_steps': [{'from': iso(md), 'amount': amount} for md, amount in p.extra_steps]}
+
+
+def payoff_settings(ps: PayoffSettings) -> J:
+    return {'method': ps.method, 'include_mortgage': ps.include_mortgage, 'extra': ps.extra,
+            'extra_series': ps.extra_series, 'once': ps.once,
+            'once_month': ps.once_month.strftime('%Y-%m') if ps.once_month else None}
 
 
 LEFT_OVER = 'Left over'   # the group core.flow adds for money in that was not spent

@@ -247,6 +247,10 @@ def cmd_import_bills(a: argparse.Namespace) -> int:
         print('dry run: %d series, %d rows, low %.2f on %s; %s' % (len(nb.series), len(nb.rows), f.low / 100,
                                                                    f.low_date, balance))
         print('low %.2f -> %.2f, end %.2f -> %.2f' % (before.low / 100, f.low / 100, before.end / 100, f.end / 100))
+        if nb.card_categories != old.card_categories:
+            from hbudget.core import cards
+            moves = cards.recategorise(repo.list_card_txns(conn, hid), nb.card_categories)
+            print('card purchases that would be re-sorted: %d' % len(moves))
         ch = billimport.row_changes(old, nb)
         for kind in ('added', 'removed', 'changed'):
             for r in ch[kind]:
@@ -256,10 +260,12 @@ def cmd_import_bills(a: argparse.Namespace) -> int:
             if ch['counts'][kind] > len(ch[kind]):
                 print('%-8s ... and %d more' % (kind, ch['counts'][kind] - len(ch[kind])))
         return 0
-    repo.edit_budget(conn, hid, lambda _old: billimport.combine(_old, bs, mode, set_balance=a.set_balance,
-                                                                 today=today)[0],
-                     user_id=None, action='import.' + mode + '.cli')
+    nb, _ = repo.edit_budget(conn, hid, lambda _old: billimport.combine(_old, bs, mode, set_balance=a.set_balance,
+                                                                         today=today)[0],
+                             user_id=None, action='import.' + mode + '.cli')
     print('imported into household %d; %s' % (hid, balance))
+    if nb.card_categories != old.card_categories:    # stored purchases follow the imported card categories
+        print('card purchases re-sorted: %d' % repo.resort_card_txns(conn, hid, nb.card_categories))
     return 0
 
 
@@ -358,7 +364,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     if _name(a.file, data).lower().endswith(('.ofx', '.qfx')):
         bf = read_ofx(data)
     else:
-        header = [c.strip() for c in csvfile.read_rows(data)[0]]
+        header = [c.strip() for c in csvfile.read_export(data)[0]]
         prof = bankio.detect_profile(header, [*repo.list_profiles(conn, hid, kind='bank'), *bankio.BUILTIN_PROFILES])
         if prof is None:
             raise SystemExit('Unknown CSV layout: upload it once on the web page to map the columns.')

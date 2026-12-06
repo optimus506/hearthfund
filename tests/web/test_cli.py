@@ -161,3 +161,18 @@ def test_serve_and_commands_refuse_a_newer_database(data, monkeypatch, capsys):
     assert run('serve') == 2 and run('households') == 2                    # no server is started
     err = capsys.readouterr().err
     assert err.count('error: This database was last used by a newer version of the app') == 2
+
+
+def test_import_bills_says_when_card_purchases_are_re_sorted(data, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr('sys.stdin', io.StringIO('a long password\n'))
+    run('create-admin', 'boss', '--password-stdin')
+    doc = tmp_path / 'cats.yaml'
+    doc.write_text('format: household-budget/bill-system\nversion: 1\nhousehold:\n  name: Test\n'
+                   'card_categories:\n  - name: Eating out\n    keywords: [BISTRO]\n')
+    capsys.readouterr()
+    assert run('import-bills', str(doc), '--dry-run') == 0
+    assert 'card purchases that would be re-sorted: 0' in capsys.readouterr().out
+    assert run('import-bills', str(doc)) == 0
+    assert 'card purchases re-sorted: 0' in capsys.readouterr().out
+    assert run('import-bills', str(doc)) == 0                      # nothing changed: nothing said
+    assert 're-sorted' not in capsys.readouterr().out

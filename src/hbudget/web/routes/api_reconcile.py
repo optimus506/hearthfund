@@ -139,7 +139,7 @@ def ingest(m: Member, upload_id: str, data: bytes, name: str, kind: str, profile
         if kind == 'card':
             raise ApiError(415, 'type', 'Card exports are read from CSV files.')
         return _upload_json(_store_bank(m, upload_id, name, read_ofx(data)))
-    rows = csvfile.read_rows(data)
+    rows = csvfile.read_export(data)
     if not rows:
         raise ImportProblem('The file has no transactions.')
     header = [c.strip() for c in rows[0]]
@@ -197,7 +197,7 @@ def ingest_mapped(m: Member, upload_id: str, data: bytes, name: str, kind: str, 
     """Read a CSV export with a column mapping the person (or agent) gave; save_as keeps it as a layout, so the
     next export with the same columns is read without asking."""
     mapping = parse_mapping(raw)
-    rows = csvfile.read_rows(data)
+    rows = csvfile.read_export(data)
     if not rows:
         raise ImportProblem('The file has no transactions.')
     header = tuple(c.strip() for c in rows[0])
