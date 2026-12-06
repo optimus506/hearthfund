@@ -44,10 +44,11 @@ RUN groupadd --system --gid 10001 hbudget \
  && python -m pip uninstall -y pip setuptools wheel \
  && rm -rf /usr/local/lib/python3.*/ensurepip
 # security fixes Debian has published since the pinned base image was built (zlib1g CVE-2026-76844 and
-# CVE-2026-85091, 2026-11-09; libzstd1 CVE-2026-124851, 2026-12-02), applied while apt is still here; drop a
-# package once a newer base digest carries it
+# CVE-2026-85091, 2026-11-09; libzstd1 CVE-2026-124851, 2026-12-02; OpenSSL CVE-2026-107494 and
+# CVE-2026-124709, 2026-12-06), applied while apt is still here; drop a package once a newer base digest carries it
 RUN apt-get update \
- && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 \
+ && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libssl3t64 openssl \
+      openssl-provider-legacy \
  && rm -rf /var/lib/apt/lists/*
 RUN dpkg --purge --force-remove-essential --force-remove-protected apt \
       $(dpkg-query -W -f='${binary:Package}\n' 'libapt-pkg*') \

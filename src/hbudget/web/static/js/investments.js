@@ -161,8 +161,8 @@ function foundRow(r, i) {
     el('option', { value: '', text: 'Choose…' }),
     ...data.accounts.filter((a) => a.source !== 'bank').map((a) => el('option', { value: a.id, text: a.name })),
     el('option', { value: '+', text: 'A new account…' }), el('option', { value: '-', text: 'Leave out' }));
-  const name = el('input', { type: 'text', id: 'ifName' + i, maxlength: 60, placeholder: 'Name of the new account', 'aria-label': 'Name of the new account', value: /\d{6,}/.test(r.label) ? '' : r.label, hidden: true });
-  to.value = r.match || (data.accounts.length ? '' : '+');
+  const name = el('input', { type: 'text', id: 'ifName' + i, maxlength: 60, placeholder: 'Name of the new account', 'aria-label': 'Name of the new account', value: /\d{6,}/.test(r.label) || found.kind === 'pdf' ? '' : r.label, hidden: true });
+  to.value = r.alternative ? '-' : r.match || (data.accounts.length ? '' : '+');   // a PDF's other values: left out unless picked
   const show = () => { name.hidden = to.value !== '+'; };
   to.addEventListener('change', show); show();
   const what = [];

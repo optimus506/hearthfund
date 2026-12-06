@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import csv
 import io
+from collections import Counter
 
 from . import ImportProblem
 from .limits import MAX_FIELD_CHARS, MAX_ROWS, check_size
 from .tabular import Cell, Sheet
 
-__all__ = ['decode', 'read_csv', 'read_rows']
+__all__ = ['MAX_PREAMBLE', 'decode', 'read_csv', 'read_export', 'read_rows', 'skip_preamble']
 
 
 def decode(data: bytes) -> str:
@@ -50,6 +51,28 @@ def read_rows(data: bytes) -> list[list[str]]:
     except csv.Error as e:
         raise ImportProblem('The CSV file could not be read (%s).' % e) from None
     return rows
+
+
+MAX_PREAMBLE = 10     # lines a bank or card export may have above its header (an account name, a date range)
+
+
+def skip_preamble(rows: list[list[str]]) -> list[list[str]]:
+    """The rows from the header on (some card exports start with a few lines about the account). The header is
+    the first of the first MAX_PREAMBLE + 1 rows as wide as the transaction rows (the most common width, ties to the
+    wider) with at least two cells filled in. A file whose first row is that wide is unchanged."""
+    if len(rows) < 2:
+        return rows
+    body = rows[MAX_PREAMBLE + 1:] or rows
+    width = max(Counter(len(r) for r in body).items(), key=lambda kv: (kv[1], kv[0]))[0]
+    for i, r in enumerate(rows[:MAX_PREAMBLE + 1]):
+        if len(r) == width and sum(1 for c in r if c) >= 2:
+            return rows[i:]
+    return rows
+
+
+def read_export(data: bytes) -> list[list[str]]:
+    """A bank or card CSV export's rows, header first: read_rows without any lines above the header."""
+    return skip_preamble(read_rows(data))
 
 
 def read_csv(data: bytes, filename: str = '') -> Sheet:

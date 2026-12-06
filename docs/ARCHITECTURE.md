@@ -717,18 +717,24 @@ imported).
 
 ## 10. Debts and the payoff plan
 
+The plan's settings (method, mortgage in or out, the extra each month or the budget line it follows, a one-time
+extra) are kept with the household in `Settings.payoff` (D-112), so every browser, the debt-free goal and agents see
+the same plan. An extra that follows a budget line is that line's rows in each month (0 when it has none) and,
+past the rows made so far, its schedule (`payoff.series_extra`).
+
 Debts are `Account`s with a balance. Display helpers in `hbudget.core.payoff`:
 
 - `utilization(acct) -> int | None` (basis points of `balance / limit`), `monthly_interest(acct) -> Cents`
   (`round(balance * apr / 12)`, using the promo APR until `promo_ends`), totals for the table footer.
 
-`payoff.simulate(debts: Sequence[Account], *, method: Literal["avalanche", "snowball"], extra: Cents = 0, once: Cents = 0, once_month: date | None = None, start: date, max_months: int = 600) -> PayoffResult`
+`payoff.simulate(debts: Sequence[Account], *, method: Literal["avalanche", "snowball"], extra: Extra = 0, once: Cents = 0, once_month: date | None = None, start: date, max_months: int = 600) -> PayoffResult`
 
 Monthly loop starting at `start` (the first day of next month). Each month `m` (first-of-month date `md`):
 1. For each debt whose `promo_ends` is set and `md >= promo_ends` for the first time: record `balance_at_promo`,
    switch to `apr_after_bp` if given.
 2. Add interest to every debt with balance > 0: `round_half_up(balance * apr_bp / 120000)`.
-3. Money available = sum of every debt's `payment` + `extra` (+ `once` when `md == once_month`). This is a fixed
+3. Money available = sum of every debt's `payment` + the month's `extra` (a fixed amount, or a function of the
+   month for an extra that follows a budget line) (+ `once` when `md == once_month`). This is a fixed
    budget: payments of paid-off debts roll over to the others (the snowball/avalanche effect).
 4. Pay each debt `min(payment, balance, available)`.
 5. Spend the rest on open debts in priority order: **deferred-interest promos still running come first**, then
@@ -1435,9 +1441,11 @@ next 8 weeks) are hidden behind "Show more".
   `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `Cache-Control: no-store` on API and pages,
   HSTS only when Secure cookies are on.
 - **Uploads:** max size (default 5 MB) enforced while streaming; allowed extensions `.csv .ofx .qfx .ods .xlsx
-  .yaml .yml .json`; content sniffed (zip magic for ods/xlsx, `OFXHEADER`/`<OFX>` for OFX, UTF-8/UTF-8-BOM/latin-1
-  text for CSV); the original filename is masked (`textmask.mask`) and reduced to `[A-Za-z0-9._-]{1,80}` for display
-  and is never used as a path.
+  .yaml .yml .json`, and `.pdf` for investment statements only (D-110); content sniffed (zip magic for ods/xlsx,
+  `%PDF-` for PDF, `OFXHEADER`/`<OFX>` for OFX, UTF-8/UTF-8-BOM/latin-1
+  text for CSV); the original filename is masked (`textmask.mask`) and reduced to `[A-Za-z0-9._ ()#-]{1,120}`
+  (`io.clean_filename`) for display, cleaned the same way again when a backup is restored, and is never used as a
+  path.
 - **Untrusted text:** user regexes go through `rules.compile_safe` (9.3); YAML/JSON limits in 12.5; ODS/XLSX/OFX
   limits in 12.1.
 - **No outbound calls**: no CDN, fonts, update checks or telemetry. The only listener is the HTTP port. Opt-in

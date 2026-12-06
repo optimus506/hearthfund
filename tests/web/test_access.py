@@ -31,6 +31,7 @@ ROLES = {
     ('POST', '/series/{series_id}/suggest'): 'editor', ('POST', '/generate'): 'editor',
     ('GET', '/accounts'): 'viewer', ('POST', '/accounts'): 'editor', ('PUT', '/accounts/{account_id}'): 'editor',
     ('DELETE', '/accounts/{account_id}'): 'editor', ('POST', '/payoff'): 'viewer',
+    ('GET', '/payoff'): 'viewer', ('PUT', '/payoff/settings'): 'editor',
     ('POST', '/accounts/balances'): 'editor', ('PUT', '/accounts/reminder/later'): 'contributor',
     ('PUT', '/accounts/{account_id}/paid-by'): 'editor',
     ('GET', '/investments'): 'viewer', ('POST', '/investments'): 'editor',

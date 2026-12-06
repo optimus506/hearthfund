@@ -62,6 +62,15 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, Path
     t.join(timeout=5)
 
 
+# The browser cancels a request that is still in flight when the page navigates away (a click that
+# leaves the page while a fetch runs). That is not a server failure: errors still show as HTTP 4xx/5xx.
+CANCELLED = ('net::ERR_ABORTED', 'NS_BINDING_ABORTED')
+
+
+def is_cancelled(failure: str | None) -> bool:
+    return failure is not None and any(c in failure for c in CANCELLED)
+
+
 def test_browser_smoke(server: tuple[str, Path]) -> None:
     base, data = server
     problems: list[str] = []
@@ -70,7 +79,8 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.on('pageerror', lambda e: problems.append('[%s] page error: %s' % (label, e)))
         page.on('console', lambda m: problems.append('[%s] console.%s: %s' % (label, m.type, m.text))
                 if m.type in ('error', 'warning') else None)
-        page.on('requestfailed', lambda r: problems.append('[%s] failed request %s' % (label, r.url)))
+        page.on('requestfailed', lambda r: None if is_cancelled(r.failure) else problems.append(
+            '[%s] failed request %s (%s)' % (label, r.url, r.failure)))
         page.on('response', lambda r: problems.append('[%s] HTTP %d %s %s' % (label, r.status, r.request.method,
                                                                                r.url)) if r.status >= 400 else None)
 
@@ -218,10 +228,42 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.click('#catAdd button[type=submit]')
         page.click('#catSave')
         page.wait_for_selector('select[aria-label="Move KIOSK to"] option[value="Treats"]', state='attached')
+        # the order decides which keyword wins (D-113): Up moves Treats above the one before it and Save keeps it
+        names = lambda: page.locator('#cats .form b').all_inner_texts()  # noqa: E731
+        page.fill('#catName', 'Coffee')
+        page.click('#catAdd button[type=submit]')
+        before = names()
+        assert before[-2:] == ['Treats', 'Coffee'] and page.is_disabled('button[aria-label="Move Coffee down"]')
+        page.click('button[aria-label="Move Coffee up"]')
+        assert names() == [*before[:-2], 'Coffee', 'Treats']
+        assert page.evaluate('document.activeElement.getAttribute("aria-label")') == 'Move Coffee down'
+        page.click('#catSave')
+        page.wait_for_selector('#catSave ~ .msg.ok >> text=Categories saved', state='attached')
+        page.reload()
+        page.wait_for_selector('#cats .form b')
+        assert names() == [*before[:-2], 'Coffee', 'Treats']
         page.select_option('select[aria-label="Move KIOSK to"]', 'Treats')
         page.wait_for_selector('#stores >> text=moved')
         page.click('#stores tr:has-text("KIOSK") button:has-text("1 purchase")')
         page.wait_for_selector('#stores td[colspan] table td >> text=KIOSK')
+        # Debts: payoff settings are the household's (D-112). This browser's old settings move over once, then the
+        # extra can follow a budget line, and a reload (any browser) shows the same
+        hid = h.rstrip('/').rsplit('/', 1)[-1]
+        page.evaluate('k => localStorage.setItem(k, JSON.stringify({pExtra: "25"}))', 'hb.payoff.' + hid)
+        page.goto(h + '/debts')
+        page.wait_for_function('() => document.querySelector("#pExtra").value === "25.00"')
+        assert page.evaluate('k => localStorage.getItem(k)', 'hb.payoff.' + hid) is None
+        page.wait_for_function('() => document.querySelectorAll("#pExtraFrom option").length > 1')
+        line = page.locator('#pExtraFrom option').nth(1)
+        line_id, line_name = line.get_attribute('value'), line.inner_text().removeprefix('Budget line: ')
+        page.select_option('#pExtraFrom', line_id)
+        assert page.is_hidden('#pExtraField')
+        page.wait_for_function('n => document.querySelector("#pSaved").textContent.startsWith("Extra follows " + n) '
+                               '&& document.querySelector("#pSaved").textContent.endsWith("Saved for this household.")',
+                               arg=line_name)
+        page.reload()
+        page.wait_for_function('v => document.querySelector("#pExtraFrom").value === v', arg=line_id)
+        assert page.is_hidden('#pExtraField')
         page.goto(h + '/bills')
         page.wait_for_selector('#strip a b')
         strip = page.inner_text('#strip')

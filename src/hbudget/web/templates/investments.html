@@ -29,9 +29,9 @@
 </section>
 <section class="card" aria-labelledby="h-invf" id="invFileCard">
   <h2 id="h-invf">Bring in a file</h2>
-  <p class="muted small">A statement or a positions file from the broker or the plan (.ofx, .qfx, .csv), or your own table with a date column and a balance column (.csv, .ods, .xlsx). Only dates and totals are read: what the account holds is not kept, and neither is the file. You see what was read before anything is saved.</p>
+  <p class="muted small">A statement or a positions file from the broker or the plan (.ofx, .qfx, .csv, or a statement .pdf), or your own table with a date column and a balance column (.csv, .ods, .xlsx). Only dates and totals are read: what the account holds is not kept, and neither is the file. From a PDF, each ending or total value it shows is offered with the date the statement ends: pick the right one. You see what was read before anything is saved.</p>
   <form class="form" id="invFile">
-    <div class="field wide"><label for="ifFile">File</label><input id="ifFile" type="file" accept=".csv,.ods,.xlsx,.ofx,.qfx"></div>
+    <div class="field wide"><label for="ifFile">File</label><input id="ifFile" type="file" accept=".csv,.ods,.xlsx,.ofx,.qfx,.pdf"></div>
     <div class="field"><button class="btn primary" type="submit">Read the file</button></div>
   </form>
   <div id="invFound"></div>

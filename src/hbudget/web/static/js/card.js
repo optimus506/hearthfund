@@ -106,15 +106,32 @@ function fillStoreCats() {
 }
 $('stCat').addEventListener('change', () => { storeCat = $('stCat').value; loadStores().catch((e) => say(msg, e.message, 'err')); });
 
+// the first category with a matching keyword wins, so the order matters (D-113): Up/Down move one, Save keeps it
+function move(i, by) {
+  const j = i + by;
+  if (j < 0 || j >= cats.length) return;
+  [cats[i], cats[j]] = [cats[j], cats[i]];
+  renderCats();
+  // keep the focus on the moved category: the same button, or the other one when it reached the top or bottom
+  const box = $('cats');
+  (box.querySelector('[data-move="' + (by < 0 ? 'up' : 'down') + '"][data-i="' + j + '"]:not(:disabled)')
+    || box.querySelector('[data-i="' + j + '"]:not(:disabled)'))?.focus();
+  say($('catSave'), 'Order changed. Save the categories to keep it.', 'ok');
+}
+
 function renderCats() {
   const box = $('cats'); box.replaceChildren();
+  const ed = can('editor');
   cats.forEach((c, i) => {
-    const kw = el('input', { type: 'text', value: c.keywords.join(', '), 'aria-label': 'Keywords for ' + c.name, disabled: !can('editor') });
+    const kw = el('input', { type: 'text', value: c.keywords.join(', '), 'aria-label': 'Keywords for ' + c.name, disabled: !ed });
     kw.addEventListener('change', () => { c.keywords = kw.value.split(',').map((x) => x.trim()).filter(Boolean); });
+    const arrow = (dir, by, last) => el('button', { class: 'btn', type: 'button', text: dir === 'up' ? 'Up' : 'Down', 'data-move': dir, 'data-i': String(i),
+      'aria-label': 'Move ' + c.name + ' ' + dir, disabled: last, onclick: () => move(i, by) });
     box.append(el('div', { class: 'form' },
-      el('div', { class: 'field' }, el('span', { class: 'label', text: 'Category' }), el('b', { text: c.name })),
+      el('div', { class: 'field' }, el('span', { class: 'label', text: (i + 1) + '. Category' }), el('b', { text: c.name })),
       el('div', { class: 'field', style: null }, el('span', { class: 'label', text: 'Merchant keywords (comma separated)' }), kw),
-      can('editor') ? el('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => { cats.splice(i, 1); renderCats(); } }) : null));
+      ed ? arrow('up', -1, i === 0) : null, ed ? arrow('down', 1, i === cats.length - 1) : null,
+      ed ? el('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => { cats.splice(i, 1); renderCats(); } }) : null));
   });
 }
 $('catAdd').addEventListener('submit', (e) => {

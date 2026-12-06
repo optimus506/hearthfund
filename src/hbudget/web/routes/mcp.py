@@ -146,15 +146,19 @@ TOOLS = [
          'includes money paid in or taken out as well as market moves. Not part of the forecast or the debts.',
          'viewer', {}, (), lambda c: v1.op_investments(c)),
     Tool('get_payoff_plan', 'Debt payoff plan', 'When the debts are paid off with the avalanche (highest APR first) or '
-         'snowball (smallest balance first) method and an optional extra amount each month. `promos` says whether '
-         'each promo balance is paid before the promo ends and the monthly amount that would clear it; '
-         '`not_covering` lists debts whose payment does not cover the interest; `excluded` lists debts left out.',
+         'snowball (smallest balance first) method and an extra amount each month. With no arguments it uses the '
+         'household\'s saved settings (the Debts page\'s, in `settings`); an argument given is used in place of '
+         'the saved one, nothing is saved. The extra can follow a budget line (`extra_series`, a series id): its '
+         'amount in each month, so it can change over time or be 0; `extra_steps` lists the extra from each month '
+         'it changes. `promos` says whether each promo balance is paid before the promo ends and the monthly '
+         'amount that would clear it; `not_covering` lists debts whose payment does not cover the interest; '
+         '`excluded` lists debts left out.',
          'viewer',
-         {'method': {'type': 'string', 'enum': ['avalanche', 'snowball'], 'default': 'avalanche'},
-          'extra': {**CENTS, 'minimum': 0, 'default': 0, 'description': 'Extra per month, in cents'},
-          'include_mortgage': {'type': 'boolean', 'default': False}}, (),
-         lambda c, method='avalanche', extra=0, include_mortgage=False: v1.op_payoff(c, method, extra,
-                                                                                     include_mortgage)),
+         {'method': {'type': 'string', 'enum': ['avalanche', 'snowball']},
+          'extra': {**CENTS, 'minimum': 0, 'description': 'Extra per month, in cents (replaces a followed line)'},
+          'extra_series': {**ID, 'description': 'series id of a budget line the extra follows month by month'},
+          'include_mortgage': {'type': 'boolean'}}, (),
+         lambda c, **change: v1.op_payoff(c, **change)),
     Tool('get_report', 'Where the money goes', 'Money in and out by group: planned (the budget, next 12 months), '
          'actual (the bank history, last 12 full months) or recent (the last 2 full months). Monthly figures are '
          'averages over the full months the history covers (`months`).', 'viewer',
@@ -202,6 +206,22 @@ TOOLS = [
          'whose description holds one goes there), the stores moved to them by hand (tried first), and the budget '
          'lines (series ids) of the budgeted ones. "Other" and "Payment" are built in.', 'viewer', {}, (),
          lambda c: v1.op_card_categories(c)),
+    Tool('set_card_categories', 'Save card categories', 'Save the whole list of card categories, in order, as the '
+         'Card page does: a purchase goes to the first category (from the top) with a keyword in its description, so '
+         'put specific keywords above general ones. Start from list_card_categories and send every category back: '
+         'one left out is deleted. merchants left out keeps the stores the category had. Stored purchases are '
+         're-sorted (purchases moved by hand stay). Needs a write token.', 'editor',
+         {'categories': {'type': 'array', 'maxItems': 50, 'items': {
+             'type': 'object', 'required': ['name'], 'additionalProperties': False, 'properties': {
+                 'name': {'type': 'string', 'minLength': 1, 'maxLength': 40},
+                 'keywords': {'type': 'array', 'maxItems': 50,
+                              'items': {'type': 'string', 'minLength': 1, 'maxLength': 40}},
+                 'bank_categories': {'type': 'array', 'maxItems': 20, 'items': {'type': 'string', 'maxLength': 60}},
+                 'weekly_series': {'type': 'array', 'maxItems': 20, 'items': {'type': 'string', 'maxLength': 120}},
+                 'has_own_rows': {'type': 'boolean'},
+                 'merchants': {'type': 'array', 'maxItems': 2000,
+                               'items': {'type': 'string', 'minLength': 1, 'maxLength': 80}}}}}},
+         ('categories',), lambda c, categories: v1.op_set_card_categories(c, categories), destructive=True),
     Tool('get_card_spending', 'Card spending', 'Card purchases totalled per category and week or month, with the '
          'plan of the budgeted categories (from their weekly budget lines). Default: this month and the two before '
          'it, by month. Use it for "how much did we spend on eating out this month?".', 'viewer',
@@ -455,6 +475,10 @@ TOOLS = [
          'editor', {'investment_id': ID, 'balance': {'type': 'integer', 'minimum': 0}, 'as_of': DATE},
          ('investment_id', 'balance'),
          lambda c, investment_id, balance, as_of=None: v1.op_investment_balance(c, investment_id, balance, as_of)),
+    Tool('delete_investment', 'Delete an investment account', 'Delete an investment account (an id from '
+         'get_investments) with its whole balance history. It cannot be undone here: check the id first. Needs a '
+         'write token.', 'editor', {'investment_id': ID}, ('investment_id',),
+         lambda c, investment_id: v1.op_delete_investment(c, investment_id), destructive=True),
     # keeping in sync
     Tool('list_changes', 'What changed', 'Changes to the budget after the entry `since` (0: from the start), oldest '
          'first: when, who (a member, or "token: <name>"), the action and the item id. Keep `cursor` and send it '

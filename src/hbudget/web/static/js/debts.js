@@ -204,9 +204,9 @@ window.addEventListener('themechange', () => { if (burnSeries && $('burn')) line
 let planSeq = 0;
 async function renderPlan() {
   const box = $('payoff'), seq = ++planSeq;
-  const p = await api('POST', '/payoff', { method: $('pMethod').value, extra: toCents($('pExtra').value || '0') || 0,
-    once: toCents($('pOnce').value || '0') || 0, once_month: $('pOnceM').value || null, include_mortgage: $('pMortgage').value === 'in' });
+  const p = await api('POST', '/payoff', planBody());
   if (seq !== planSeq) return;     // a newer request (typing) is on its way
+  extraNote(p);
   if (!p.result.debts.length) { box.replaceChildren(el('div', { class: 'empty', text: 'The plan appears once balances are entered.' })); return; }
   const mo = (d) => (d ? new Date(d + 'T00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'not paid off');
   const kids = [];
@@ -233,29 +233,77 @@ async function renderPlan() {
   kids.push(table(['Order', 'Debt', 'Paid off', { t: 'Interest', r: true }], order.map((d, i) => el('tr', {},
     el('td', { class: 'num', text: String(i + 1) }), el('td', { text: d.name }), el('td', { text: mo(d.paid_on) }), el('td', { class: 'r num', text: money0(d.interest) })))));
   if (p.excluded.length) kids.push(el('p', { class: 'muted small', text: p.excluded.join(', ') + ': tracked above but left out of this plan.' }));
-  kids.push(el('p', { class: 'muted small', text: 'Estimate only: interest is figured monthly from the APR and payments stay the same each month.' }));
+  kids.push(el('p', { class: 'muted small', text: 'Estimate only: interest is figured monthly from the APR and payments stay the same each month' +
+    (p.extra_line ? '; the extra follows ' + p.extra_line.name + ' month by month.' : '.') }));
   box.replaceChildren(...kids);
 }
 
-// payoff settings are remembered in this browser, per household; the plan recalculates while typing
-const PLAN = ['pMethod', 'pMortgage', 'pExtra', 'pOnce', 'pOnceM'];
-const planKey = 'hb.payoff.' + page.hid;
-$('pOnceM').value = new Date().getFullYear() + '-12';     // a one-time extra: December by default
-try {
-  const saved = JSON.parse(localStorage.getItem(planKey) || '{}');
-  for (const id of PLAN) if (typeof saved[id] === 'string') $(id).value = saved[id];
-} catch (e) { /* storage off or bad JSON: keep the defaults */ }
-let pt;
+// payoff settings are kept with the household (D-112): every browser, the debt-free goal and agents use them. The plan
+// recalculates while typing; an editor's changes are saved a moment later, a viewer's only change what this page shows.
+const PLAN = ['pMethod', 'pMortgage', 'pExtraFrom', 'pExtra', 'pOnce', 'pOnceM'];
+const oldKey = 'hb.payoff.' + page.hid;      // where 1.3 and earlier kept them, in this browser only
+function planBody() {
+  return { method: $('pMethod').value, include_mortgage: $('pMortgage').value === 'in', extra: toCents($('pExtra').value || '0') || 0,
+    extra_series: $('pExtraFrom').value || null, once: toCents($('pOnce').value || '0') || 0, once_month: $('pOnceM').value || null };
+}
+function showSettings(st) {
+  $('pMethod').value = st.method; $('pMortgage').value = st.include_mortgage ? 'in' : 'out';
+  $('pExtra').value = (st.extra / 100).toFixed(2); $('pOnce').value = (st.once / 100).toFixed(2);
+  $('pOnceM').value = st.once_month || new Date().getFullYear() + '-12';     // a one-time extra: December by default
+  if (st.extra_series && !$('pExtraFrom').querySelector('option[value="' + CSS.escape(st.extra_series) + '"]')) $('pExtraFrom').value = '';
+  else $('pExtraFrom').value = st.extra_series || '';
+  $('pExtraField').hidden = !!$('pExtraFrom').value;
+}
+function extraNote(p) {
+  const st = $('pSaved');
+  if (p.extra_line_missing) { st.className = 'msg err'; st.textContent = 'The budget line the extra followed is gone: the plan uses the fixed amount. Choose another line or an amount.'; return; }
+  if (!p.extra_line) { st.className = 'muted small'; st.textContent = saveNote; return; }
+  const steps = p.extra_steps.slice(0, 6).map((x) => money0(x.amount) + ' from ' + shortD(x.from)).join(', ');
+  st.className = 'muted small';
+  st.textContent = 'Extra follows ' + p.extra_line.name + ': ' + (steps || 'nothing in the months of the plan') + (p.extra_steps.length > 6 ? ', …' : '') + '. ' + saveNote;
+}
+let saveNote = can('editor') ? 'Saved for this household.' : 'Changes here are not saved (viewer).';
+function fillLines(series) {
+  const sel = $('pExtraFrom'), keep = sel.value;
+  sel.replaceChildren(el('option', { value: '', text: 'A fixed amount' }),
+    ...series.filter((x) => x.active).sort((a, b) => a.name.localeCompare(b.name)).map((x) => el('option', { value: x.id, text: 'Budget line: ' + x.name })));
+  sel.value = keep;
+  if (sel.value !== keep) sel.value = '';
+}
+let pt, st;
 const replan = () => {
-  try { localStorage.setItem(planKey, JSON.stringify(Object.fromEntries(PLAN.map((id) => [id, $(id).value])))); } catch (e) { /* storage off */ }
+  $('pExtraField').hidden = !!$('pExtraFrom').value;
   clearTimeout(pt);
   pt = setTimeout(() => renderPlan().catch((e) => say(msg, e.message, 'err')), 300);
+  if (!can('editor')) return;
+  clearTimeout(st);
+  saveNote = 'Saving…';
+  st = setTimeout(() => api('PUT', '/payoff/settings', planBody())
+    .then(() => { saveNote = 'Saved for this household.'; return renderPlan(); })
+    .catch((e) => say(msg, e.message, 'err')), 800);
 };
 for (const id of PLAN) { $(id).addEventListener('input', replan); $(id).addEventListener('change', replan); }
+async function loadPlanSettings() {
+  const saved = await api('GET', '/payoff');
+  let st0 = saved.settings;
+  const untouched = !st0.extra && !st0.extra_series && !st0.once && !st0.include_mortgage && st0.method === 'avalanche' && !st0.once_month;
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem(oldKey) || 'null'); } catch (e) { /* storage off or bad JSON */ }
+  if (old && untouched && can('editor')) {      // move this browser's old settings to the household once
+    const pick = (id, d) => (typeof old[id] === 'string' ? old[id] : d);
+    st0 = { method: pick('pMethod', 'avalanche'), include_mortgage: pick('pMortgage', 'out') === 'in', extra: toCents(pick('pExtra', '0')) || 0,
+      extra_series: null, once: toCents(pick('pOnce', '0')) || 0, once_month: pick('pOnceM', '') || null };
+    await api('PUT', '/payoff/settings', st0);
+  }
+  if (old && can('editor')) try { localStorage.removeItem(oldKey); } catch (e) { /* storage off */ }
+  showSettings(st0);
+}
+let planReady = false;
 async function load() {
   const [ac, sr] = await Promise.all([api('GET', '/accounts'), api('GET', '/series')]);
   accounts = ac.accounts; reminder = ac.reminder; bills = sr.series.filter((s) => s.kind === 'bill');
-  render(); await renderPlan(); loadSummary();
+  fillLines(sr.series);
+  render(); if (!planReady) { await loadPlanSettings(); planReady = true; } await renderPlan(); loadSummary();
 }
 reset();
 load().catch((e) => say(msg, e.message, 'err'));

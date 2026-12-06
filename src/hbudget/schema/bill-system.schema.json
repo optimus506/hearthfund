@@ -323,6 +323,43 @@
           "type": "boolean",
           "default": false,
           "description": "the forecast takes card-funded bills and spending out of checking on the payday that opens their pay period, as one move per card"
+        },
+        "payoff": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "the Debts page's payoff plan",
+          "properties": {
+            "method": {
+              "enum": [
+                "avalanche",
+                "snowball"
+              ],
+              "default": "avalanche"
+            },
+            "include_mortgage": {
+              "type": "boolean",
+              "default": false
+            },
+            "extra": {
+              "$ref": "#/$defs/money",
+              "description": "extra each month on top of the payments"
+            },
+            "extra_series": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "id of a budget line: the extra each month follows its amount in that month instead of extra"
+            },
+            "once": {
+              "$ref": "#/$defs/money",
+              "description": "a one-time extra"
+            },
+            "once_month": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "description": "the month of the one-time extra, YYYY-MM"
+            }
+          }
         }
       }
     },
@@ -1454,7 +1491,7 @@
         },
         "filename": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._-]{0,80}$"
+          "maxLength": 200
         },
         "uploaded_at": {
           "$ref": "#/$defs/datetime"

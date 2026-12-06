@@ -153,3 +153,48 @@ def test_a_card_upload_re_dates_purchases_stored_by_posting_date(admin, tmp_path
     assert upload(admin, 'card.csv', CARD, kind='card').status_code == 200
     got = {p['id']: p['purchased'] for p in purchases(admin)}
     assert got['old1'] == '2029-01-31' and got['old2'] == '2029-02-01'
+
+
+def test_a_merge_import_of_card_categories_re_sorts_stored_purchases(admin):
+    """D-113: an import that adds card categories sorts the purchases already stored (hand moves stay)."""
+    setup(admin)
+    kiosk = purchases(admin, store='KIOSK')[0]['id']
+    assert admin.api('PUT', '/card/purchases/' + kiosk, {'category': 'Grocery'}).status_code == 200
+    doc = (b'format: household-budget/bill-system\nversion: 1\nhousehold:\n  name: Test household\n'
+           b'card_categories:\n  - name: Eating out\n    keywords: [BISTRO, KIOSK]\n')
+    r = admin.post('/api/h/%d/import/billsystem' % admin.hid, files={'file': ('c.yaml', doc)},
+                   data={'mode': 'merge', 'dry_run': '0'}, headers={'X-CSRF-Token': admin.csrf})
+    assert r.status_code == 200, r.text
+    assert r.json()['card_resorted'] == 1
+    assert by_category(admin) == {'Grocery': 5500, 'Eating out': 2500}
+    again = admin.post('/api/h/%d/import/billsystem' % admin.hid, files={'file': ('c.yaml', doc)},
+                       data={'mode': 'merge', 'dry_run': '0'}, headers={'X-CSRF-Token': admin.csrf})
+    assert again.json()['card_resorted'] == 0
+
+
+def test_category_order_decides_and_a_token_can_save_it(admin, anon):  # noqa: F811 - anon is a fixture
+    """D-113: the first keyword match wins, so order matters; a write token can save the list (REST and MCP)."""
+    setup(admin)                      # Grocery [MARKET], Fun []
+    ro, rw = make_token(admin, 'read'), make_token(admin, 'write', name='Agent')
+    cats = get(anon, '/card/categories', ro).json()['categories']
+    assert [c['name'] for c in cats] == ['Grocery', 'Fun']
+    body = {'categories': [{'name': 'Grocery', 'keywords': ['MARKET']}, {'name': 'Fun', 'keywords': ['CORNER']}]}
+    assert anon.put('/api/v1/card/categories', headers={'Authorization': 'Bearer ' + ro}, json=body).status_code == 403
+    r = anon.put('/api/v1/card/categories', headers={'Authorization': 'Bearer ' + rw}, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()['resorted'] == 0 and by_category(admin)['Grocery'] == 5000     # Grocery is first: it wins
+    out = tool(anon, rw, 'set_card_categories', categories=list(reversed(body['categories'])))
+    assert out['resorted'] == 2 and [c['name'] for c in out['categories']] == ['Fun', 'Grocery']
+    assert by_category(admin)['Fun'] == 5000                                         # now Fun is first
+    assert 'unique' in tool(anon, rw, 'set_card_categories', categories=[{'name': 'A'}, {'name': 'A'}])
+
+
+def test_a_merge_import_keeps_the_file_order_of_card_categories(admin):
+    setup(admin)
+    doc = (b'format: household-budget/bill-system\nversion: 1\nhousehold:\n  name: Test household\n'
+           b'card_categories:\n  - name: Corner\n    keywords: [CORNER]\n  - name: Grocery\n    keywords: [MARKET]\n')
+    r = admin.post('/api/h/%d/import/billsystem' % admin.hid, files={'file': ('c.yaml', doc)},
+                   data={'mode': 'merge', 'dry_run': '0'}, headers={'X-CSRF-Token': admin.csrf})
+    assert r.status_code == 200, r.text
+    assert [c['name'] for c in admin.api('GET', '/card').json()['categories']] == ['Corner', 'Grocery', 'Fun']
+    assert by_category(admin)['Corner'] == 5000

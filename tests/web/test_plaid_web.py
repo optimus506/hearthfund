@@ -773,3 +773,95 @@ def test_liabilities_are_off_unless_the_server_and_the_owner_turn_them_on(admin:
     assert all(a['terms'] is None for a in s['items'][0]['accounts'])
     assert next(a for a in admin.api('GET', '/accounts').json()['accounts'] if a['id'] == did)['minimum'] == 4000
     assert admin.api('POST', '/plaid/items/nope/liabilities', {'on': False}).status_code == 404
+
+
+# ---------------------------------------------------------------- D-111: card exports dated by purchase
+
+CARD_CSV = (b'Date,Description,Amount\n'
+            b'03/01/2029,ANNUAL MEMBERSHIP FEE,-95.00\n'
+            b'03/02/2029,CORNER CAFE #12,-6.50\n'
+            b'03/03/2029,CORNER CAFE #12,-6.50\n'
+            b'03/04/2029,BOOK SHOP,-12.00\n')
+
+
+def card_tx(tid: str, posted: str, amount: float, desc: str, authorized: str | None = None) -> dict[str, Any]:
+    return {**tx(tid, posted, amount, desc, account='cc'), 'authorized_date': authorized}
+
+
+def card_rows(admin: Client, tmp_path: Path) -> list[tuple[str, str, int]]:
+    conn = connection.connect(tmp_path / 'hbudget.db')
+    try:
+        return [(r[0], r[1], r[2]) for r in conn.execute(
+            'SELECT id, purchased, amount FROM card_txns WHERE household_id = ? ORDER BY purchased, id', (admin.hid,))]
+    finally:
+        conn.close()
+
+
+def test_card_postings_a_few_days_after_the_file_are_not_counted_twice(admin: Client, fake: FakePlaid,
+                                                                      tmp_path: Path) -> None:
+    from test_reconcile_flow import upload
+    assert upload(admin, 'card.csv', CARD_CSV, kind='card').status_code == 200
+    before = card_rows(admin, tmp_path)
+    link(admin)
+    fake.pages = [{'added': [
+        card_tx('a1', '2029-03-03', 95.00, 'ANNUAL MEMBERSHIP FEE'),                       # 2 days later, no auth
+        card_tx('a2', '2029-03-04', 6.50, 'Corner Cafe', authorized='2029-03-03'),        # the later coffee
+        card_tx('a3', '2029-03-03', 6.50, 'Corner Cafe', authorized='2029-03-02'),        # the earlier coffee
+        card_tx('a4', '2029-03-05', 12.00, 'Book Shop'),                                  # 1 day later
+        card_tx('a5', '2029-03-09', 12.00, 'Book Shop', authorized='2029-03-08'),         # after the file: new
+    ]}]
+    out = admin.api('POST', '/plaid/sync', {}).json()
+    assert out['problems'] == []
+    after = card_rows(admin, tmp_path)
+    assert len(after) == len(before) + 1
+    assert [r for r in after if r not in before] == [('plaid:a5', '2029-03-08', -1200)]
+    conn = connection.connect(tmp_path / 'hbudget.db')
+    try:
+        took = dict(conn.execute('SELECT plaid_id, txn_id FROM plaid_txns WHERE household_id = ?', (admin.hid,)))
+        dated = {r[0]: r[1] for r in conn.execute('SELECT id, purchased FROM card_txns WHERE household_id = ?',
+                                                   (admin.hid,))}
+    finally:
+        conn.close()
+    # the two coffees take one file row each (which takes which does not change a total)
+    assert {dated[took['a2']], dated[took['a3']]} == {'2029-03-02', '2029-03-03'}
+    assert dated[took['a1']] == '2029-03-01' and dated[took['a4']] == '2029-03-04'
+    # a later sync keeps the pairs
+    fake.pages = [{'next_cursor': 'c9'}]
+    admin.api('POST', '/plaid/sync', {})
+    assert card_rows(admin, tmp_path) == after
+
+
+def test_card_purchases_stored_twice_before_the_fix_are_folded(admin: Client, fake: FakePlaid,
+                                                              tmp_path: Path) -> None:
+    from test_reconcile_flow import upload
+
+    from hbudget.db import plaid as pdb
+    assert upload(admin, 'card.csv', CARD_CSV, kind='card').status_code == 200
+    before = card_rows(admin, tmp_path)
+    link(admin)
+    fake.pages = [{'added': [card_tx('a1', '2029-03-03', 95.00, 'ANNUAL MEMBERSHIP FEE'),
+                             card_tx('a5', '2029-03-09', 12.00, 'Book Shop')]}]
+    conn = connection.connect(tmp_path / 'hbudget.db')
+    try:
+        # what 1.3.0 did: the fee stored again under its Plaid id, and moved to a category by hand there
+        real = pdb.assign_ids
+        pdb.assign_ids = lambda c, h, t, txns: {x.plaid_id: real(c, h, 'bank_txns', [x])[x.plaid_id]  # type: ignore
+                                                for x in txns}
+        try:
+            admin.api('POST', '/plaid/sync', {})
+        finally:
+            pdb.assign_ids = real
+        conn.execute("UPDATE card_txns SET category = 'Fees', by_hand = 1 WHERE id = 'plaid:a1'")
+        conn.commit()
+        assert len(card_rows(admin, tmp_path)) == len(before) + 2
+        assert pdb.merge_card_doubles(conn, admin.hid) == 1
+        assert pdb.merge_card_doubles(conn, admin.hid) == 0
+        fee = conn.execute("SELECT p.txn_id, c.category, c.by_hand FROM plaid_txns p JOIN card_txns c ON "
+                           "c.household_id = p.household_id AND c.id = p.txn_id WHERE p.plaid_id = 'a1'").fetchone()
+        links = conn.execute('SELECT COUNT(*) FROM card_upload_txns WHERE household_id = ? AND txn_id = ?',
+                             (admin.hid, fee[0])).fetchone()[0]
+    finally:
+        conn.close()
+    assert not fee[0].startswith('plaid:') and (fee[1], fee[2]) == ('Fees', 1)
+    assert links == 2                                     # the file's upload and the Plaid upload
+    assert len(card_rows(admin, tmp_path)) == len(before) + 1     # only the new book shop purchase is added

@@ -161,3 +161,55 @@ def test_estimate_from_reconciled_payments_since_the_typed_balance():
     assert estimate(rep(loan, as_of=None), b, hist, today=D(2029, 3, 1)) is None
     assert estimate(loan, budget(series=(rep(s, debt=None),), rows=rows, accounts=(loan,)), hist,
                     today=D(2029, 3, 1)) is None                                   # no item linked
+
+
+# ---------------------------------------------------------------- the extra from a budget line (D-112)
+
+def _extra_budget():
+    from dataclasses import replace
+
+    from factories import budget, schedule, series
+    from hbudget.core.ledger import generate
+    from hbudget.core.models import RowState
+    # "Extra for bills": $200 on the 5th of each month from April 2029; rows made through June 2029
+    s = series('extra', 'spending', 20000, schedule('monthly', D(2029, 4, 5), day=5), name='Extra for bills')
+    b = generate(budget(series=(s,), as_of=D(2029, 3, 1)), D(2029, 6, 30))
+    rows = {r.due_date.month: r for r in b.rows}
+    may, june = rows[5], rows[6]
+    b = replace(b, rows=tuple(replace(r, state=RowState.REMOVED) if r is may else          # skipped in May
+                              replace(r, amount=35000, overridden=True) if r is june else r  # $350 in June
+                              for r in b.rows))
+    # the line steps up to $350 for good: the schedule's amount past the rows made so far
+    return replace(b, series=(replace(b.series[0], amount=35000),))
+
+
+def test_series_extra_follows_the_rows_then_the_schedule():
+    from hbudget.core.payoff import series_extra
+    b = _extra_budget()
+    on = series_extra(b, 'extra', start=START)
+    assert on is not None and series_extra(b, 'nope', start=START) is None
+    assert [on(D(2029, m, 1)) for m in (4, 5, 6, 7, 8)] == [20000, 0, 35000, 35000, 35000]
+    assert on(D(2029, 3, 1)) == 0                                    # before the line starts
+
+
+def test_plan_for_uses_the_saved_settings_and_the_line_month_by_month():
+    from dataclasses import replace
+
+    from hbudget.core.models import PayoffSettings, Settings
+    from hbudget.core.payoff import plan_for
+    debt = acct('card', 300000, 1800, 10000)
+    b = replace(_extra_budget(), accounts=(debt,))
+    today = D(2029, 3, 15)                                           # the plan starts April 2029
+    fixed, _ = plan_for(b, today=today)                              # nothing saved: payments only
+    assert fixed.extra_steps == () and fixed.interest_saved == 0
+    b = replace(b, settings=replace(Settings(), payoff=PayoffSettings(extra_series='extra')))
+    p, missing = plan_for(b, today=today)
+    assert not missing
+    assert [(s[0], s[1]) for s in p.extra_steps[:3]] == [(D(2029, 4, 1), 20000), (D(2029, 5, 1), 0),
+                                                         (D(2029, 6, 1), 35000)]
+    assert p.result.months < fixed.result.months and p.interest_saved > 0
+    # the same budget as a fixed amount each month: the line's 0 in May makes it slower than a flat $350
+    flat, _ = plan_for(b, today=today, settings=PayoffSettings(extra=35000))
+    assert flat.result.total_interest < p.result.total_interest
+    gone, missing = plan_for(b, today=today, settings=PayoffSettings(extra=1000, extra_series='nope'))
+    assert missing and gone.extra_steps == ((D(2029, 4, 1), 1000),)  # the fixed extra is used instead

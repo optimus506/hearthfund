@@ -1,21 +1,25 @@
 """Debts and the payoff plan (ARCHITECTURE section 10, D-013)."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from functools import partial
 from typing import Literal
 
 from .dates import add_months
-from .models import Account, AccountKind, BankTxn, Budget
+from .models import Account, AccountKind, BankTxn, Budget, PayoffSettings, RowState
 from .money import Cents
+from .recurrence import amount_for, occurrences
 
-__all__ = ['DebtOutcome', 'PayoffPlan', 'PayoffResult', 'PromoVerdict', 'monthly_interest', 'plan', 'simulate',
-           'utilization']
+__all__ = ['DebtOutcome', 'Extra', 'PayoffPlan', 'PayoffResult', 'PromoVerdict', 'monthly_interest', 'plan',
+           'plan_for', 'series_extra', 'simulate', 'utilization']
 
 Method = Literal['avalanche', 'snowball']
 NOT_DEBTS = (AccountKind.CHECKING, AccountKind.SAVINGS, AccountKind.INVESTMENT)
+Extra = Cents | Callable[[date], Cents]     # a fixed extra each month, or the extra for the month starting on a date
+MAX_YEARS = 50
 
 
 def _div_half_up(n: int, d: int) -> int:
@@ -84,6 +88,7 @@ class PayoffPlan:
     not_covering: tuple[str, ...]
     excluded: tuple[str, ...]
     other_debt_free_on: date | None = None     # the same plan with the other method
+    extra_steps: tuple[tuple[date, Cents], ...] = ()   # the extra from each month it changes, while the plan runs
 
 
 @dataclass(slots=True)
@@ -105,10 +110,15 @@ def _priority(d: _Debt, md: date, method: Method) -> tuple[int, int, int, str]:
     return (-urgent, d.bal, -d.apr, d.acct.name)
 
 
-def simulate(debts: Sequence[Account], *, method: Method, extra: Cents = 0, once: Cents = 0,
+def _per_month(extra: Extra) -> Callable[[date], Cents]:
+    return extra if callable(extra) else (lambda _md: extra)
+
+
+def simulate(debts: Sequence[Account], *, method: Method, extra: Extra = 0, once: Cents = 0,
              once_month: date | None = None, start: date, max_months: int = 600) -> PayoffResult:
     ds = [_Debt(a, a.balance, a.apr_bp, paid_month=0 if a.balance <= 0 else None) for a in debts]
-    budget = sum(a.payment for a in debts) + extra
+    payments = sum(a.payment for a in debts)
+    extra_on = _per_month(extra)
     once_key = once_month.replace(day=1) if once_month else None
     totals = [sum(max(0, d.bal) for d in ds)]
     m = 0
@@ -125,7 +135,7 @@ def simulate(debts: Sequence[Account], *, method: Method, extra: Cents = 0, once
                 i = _div_half_up(d.bal * d.apr, 120000)
                 d.bal += i
                 d.interest += i
-        avail = budget + (once if once_key == md else 0)
+        avail = payments + max(0, extra_on(md)) + (once if once_key == md else 0)
         for d in ds:
             if d.bal > 0:
                 p = min(d.acct.payment, d.bal, avail)
@@ -212,7 +222,60 @@ def _free_on(start: date, r: PayoffResult) -> date | None:
     return add_months(start, max(r.months, 1) - 1) if r.done else None
 
 
-def plan(accounts: Sequence[Account], *, method: Method, extra: Cents = 0, once: Cents = 0,
+def series_extra(budget: Budget, series_id: str, *, start: date) -> Callable[[date], Cents] | None:
+    """The extra for each month from a budget line (D-112): what its rows add up to in that month (rows that are
+    removed count 0, an amount changed by hand counts as changed), and past the rows made so far, what its schedule
+    gives (amount steps and seasonal amounts included). A month the line has nothing in gives 0. None when the
+    household has no such line."""
+    s = budget.series_by_id().get(series_id)
+    if s is None:
+        return None
+    through = s.generated_through
+    by_month: Counter[date] = Counter()
+    if through is not None:
+        for r in budget.rows:
+            d = r.nominal_date or r.due_date
+            if r.series_id == series_id and r.state is not RowState.REMOVED and d <= through:
+                by_month[d.replace(day=1)] += abs(r.amount)
+    after = start.replace(day=1) if through is None else max(start.replace(day=1), through + timedelta(days=1))
+    if s.active:
+        for o in occurrences(s.schedule, after, add_months(start.replace(day=1), 12 * MAX_YEARS)):
+            by_month[o.nominal.replace(day=1)] += amount_for(s, o)
+    return lambda md: by_month.get(md.replace(day=1), 0)
+
+
+def _steps(extra: Extra, start: date, months: int) -> tuple[tuple[date, Cents], ...]:
+    """The extra from each month it changes, over the plan's months (at most 24 changes)."""
+    on = _per_month(extra)
+    out: list[tuple[date, Cents]] = []
+    for m in range(max(months, 1)):
+        md = add_months(start, m)
+        amount = max(0, on(md))
+        if not out or out[-1][1] != amount:
+            out.append((md, amount))
+            if len(out) >= 24:
+                break
+    return () if out == [(start, 0)] else tuple(out)
+
+
+def plan_for(budget: Budget, *, today: date, settings: PayoffSettings | None = None) -> tuple[PayoffPlan, bool]:
+    """The payoff plan with the household's saved settings (or `settings`), and whether the budget line the extra
+    should follow is gone (the plan then uses the fixed extra)."""
+    ps = settings or budget.settings.payoff
+    start = add_months(today.replace(day=1), 1)
+    extra: Extra = ps.extra
+    missing = False
+    if ps.extra_series:
+        found = series_extra(budget, ps.extra_series, start=start)
+        missing = found is None
+        if found is not None:
+            extra = found
+    method: Method = 'snowball' if ps.method == 'snowball' else 'avalanche'
+    return plan(budget.accounts, method=method, extra=extra, once=ps.once, once_month=ps.once_month,
+                include_mortgage=ps.include_mortgage, today=today), missing
+
+
+def plan(accounts: Sequence[Account], *, method: Method, extra: Extra = 0, once: Cents = 0,
          once_month: date | None = None, include_mortgage: bool = False, today: date) -> PayoffPlan:
     start = add_months(today.replace(day=1), 1)
     owed = [a for a in accounts if a.kind not in NOT_DEBTS and a.balance > 0]
@@ -243,4 +306,4 @@ def plan(accounts: Sequence[Account], *, method: Method, extra: Cents = 0, once:
                       max(0, baseline.total_interest - result.total_interest),
                       baseline.months - result.months if baseline.done and result.done else None,
                       other.total_interest - result.total_interest, tuple(promos), not_covering, excluded,
-                      _free_on(start, other))
+                      _free_on(start, other), _steps(extra, start, result.months))

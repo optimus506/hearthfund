@@ -112,6 +112,9 @@ with account numbers masked (the last four digits stay).
   column is the date, the description, the amount (or debit and credit), the running balance, and the date format;
   tick *money out is positive* for exports that show purchases as positive numbers. Save it as a layout; the next file
   with the same header is recognised. Bank and card layouts are kept apart.
+- **Lines above the header.** Some exports start with a few lines about the account (its name, number or balance)
+  before the column names. Up to 10 such lines are skipped: the header is the first row as wide as the
+  transaction rows. Delete those lines by hand only if the file still is not read.
 - **OFX / QFX** (the formats many banks offer as "Quicken" or "Money"): read directly, no mapping.
 - **The balance column** is what lets the app find where your last reconciliation ended and check that no posting is
   missing. Without one, postings after the last reconciled date are used and duplicates are skipped.
@@ -138,6 +141,11 @@ anything is saved you see what was read and choose the account it goes to (or a 
 - **A positions export** (.csv): a row per holding with a `Current value`, `Market value` or `Total value`
   column. The values are added up, per account when the file has an account column; total lines are left out.
   Such a file has no date, so today is filled in; change it if the file is older.
+- **A statement PDF** (.pdf): for plans and brokers that only offer PDF statements. Each value on a line such
+  as *Ending balance*, *Ending account value* or *Total account value* is offered, dated by the day the statement
+  ends (*Statement period: October 1 - December 31*, *As of ...*). The best one is picked; the others are left out
+  unless you choose them, so check it against the statement. Only text PDFs can be read: a scanned statement has
+  no text, so type its value instead. A PDF locked with a password is refused; save it again without one first.
 
 Balances after today are left out. Long histories are thinned as on the page: every day for six weeks, then one
 a week for two years, then one a month.
