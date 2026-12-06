@@ -49,6 +49,7 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Importing card categories now re-sorts the card purchases already stored**, as saving them on the Card page
   does (purchases moved by hand stay put). `import-bills` says how many changed, and how many would with
   `--dry-run`. Adding a rule pack that makes new card categories re-sorts too.
+- **Image:** OpenSSL in the image is upgraded to Debian's fixed version (CVE-2026-107494, CVE-2026-124709).
 
 ## 1.3.0 - 2026-12-02
 
