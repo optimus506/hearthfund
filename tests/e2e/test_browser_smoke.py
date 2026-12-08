@@ -242,6 +242,15 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.reload()
         page.wait_for_selector('#cats .form b')
         assert names() == [*before[:-2], 'Coffee', 'Treats']
+        # over a save limit, the page names the category and by how much before sending anything (D-114)
+        kw = 'input[aria-label="Keywords for Treats"]'
+        page.fill(kw, ', '.join('K%d' % i for i in range(503)))
+        page.dispatch_event(kw, 'change')
+        page.click('#catSave')
+        page.wait_for_selector('#catSave ~ .msg.err >> text=Treats has 503 keywords; at most 500 can be saved. '
+                               'Remove 3.', state='attached')
+        page.reload()
+        page.wait_for_selector('#cats .form b')
         page.select_option('select[aria-label="Move KIOSK to"]', 'Treats')
         page.wait_for_selector('#stores >> text=moved')
         page.click('#stores tr:has-text("KIOSK") button:has-text("1 purchase")')
@@ -277,7 +286,22 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
 
         page.goto(h + '/bills')
         page.wait_for_selector('#groups .bill .pill')
-        marked = page.locator('#groups .bill[data-status="autopay"]').count()
+        # A budget line's "Change…" opens the editor at once (no strip with a second Change), and the editor's help
+        # text, note and labels span the row instead of the 6px stripe column
+        if page.locator('#groups .bill.fold').count():
+            page.locator('#groups .bill.fold button').first.click()
+        page.locator('#groups .bill.compact:not(.removed) .pill.plain').first.click()
+        page.wait_for_selector('#groups .editrow')
+        assert page.locator('#groups .bill.more').count() == 0
+        help_box = page.locator('#groups .editrow .edithelp').bounding_box()
+        note_box = page.locator('#groups .editrow input[id^="note-"]').bounding_box()
+        assert help_box and note_box and help_box['width'] > 400
+        assert help_box['y'] + help_box['height'] <= note_box['y']
+        page.locator('#groups .editrow button:has-text("Cancel")').click()
+        page.wait_for_selector('#groups .editrow', state='detached')
+        page.goto(h + '/bills')
+        page.wait_for_selector('#groups .bill .pill')
+        marked =page.locator('#groups .bill[data-status="autopay"]').count()
         open_row('#groups .bill.compact:has(.pill.s-none), #groups .bill.compact:has(.pill.s-manual)')
         page.locator('#groups .bill.more button[data-v="autopay"]').click()
         page.wait_for_function('n => document.querySelectorAll("#groups .bill[data-status=autopay]").length > n',

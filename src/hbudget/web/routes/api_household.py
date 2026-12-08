@@ -1469,21 +1469,37 @@ def get_card(m: Viewer, window: Literal['all', 'recent'] = 'all') -> dict[str, A
     b = load(m)
     s = cards.weekly(repo.list_card_txns(m.conn, m.hid), b, b.card_categories, today=m.today,
                      months=2 if window == 'recent' else None)
-    return {'summary': views.card_summary(s), 'categories': [views.category(c) for c in b.card_categories]}
+    return {'summary': views.card_summary(s), 'categories': [views.category(c) for c in b.card_categories],
+            'limits': CARD_CATEGORY_LIMITS}
+
+
+# What a card-category save accepts (D-114). At least what a bill-system import can store (the schema's lengths;
+# it has no counts), so categories that came in by import can always be saved again. The Card page checks the same
+# numbers before Save (sent with GET /card) and the MCP tool's input schema uses them.
+CARD_CATEGORY_LIMITS = {
+    'categories': 200, 'name': 120, 'keywords': 500, 'keyword': 80, 'bank_categories': 50, 'bank_category': 80,
+    'weekly_series': 50, 'merchants': 2000, 'merchant': 80,
+}
+_L = CARD_CATEGORY_LIMITS
+CategoryName = Annotated[str, Field(min_length=1, max_length=_L['name'])]
 
 
 class CategoryBody(Body):
-    name: Annotated[str, Field(min_length=1, max_length=40)]
-    keywords: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=50)
-    bank_categories: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=20)
-    weekly_series: list[Annotated[str, Field(max_length=120)]] = Field(default_factory=list, max_length=20)
+    name: CategoryName
+    keywords: list[Annotated[str, Field(min_length=1, max_length=_L['keyword'])]] = Field(
+        default_factory=list, max_length=_L['keywords'])
+    bank_categories: list[Annotated[str, Field(max_length=_L['bank_category'])]] = Field(
+        default_factory=list, max_length=_L['bank_categories'])
+    weekly_series: list[Annotated[str, Field(max_length=120)]] = Field(default_factory=list,
+                                                                        max_length=_L['weekly_series'])
     has_own_rows: bool = False
     # stores moved here by hand; left out, a category of the same name keeps the ones it had
-    merchants: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(default=None, max_length=2000)
+    merchants: list[Annotated[str, Field(min_length=1, max_length=_L['merchant'])]] | None = Field(
+        default=None, max_length=_L['merchants'])
 
 
 class CategoriesBody(Body):
-    categories: list[CategoryBody] = Field(max_length=50)
+    categories: list[CategoryBody] = Field(max_length=_L['categories'])
 
 
 def resort_card(m: Member, cats: tuple[CardCategory, ...]) -> int:
@@ -1540,7 +1556,7 @@ def card_purchases(m: Viewer, category: str | None = None, store: str | None = N
 
 class StoreMoveBody(Body):
     store: Annotated[str, Field(min_length=1, max_length=200)]
-    category: Annotated[str, Field(min_length=1, max_length=40)]
+    category: CategoryName
 
 
 def _target(b: Budget, category: str) -> str:
@@ -1577,7 +1593,7 @@ def card_store_move(body: StoreMoveBody, m: Editor) -> dict[str, Any]:
 
 
 class PurchaseMoveBody(Body):
-    category: Annotated[str, Field(min_length=1, max_length=40)] | None   # null: sorted by the categories again
+    category: CategoryName | None   # null: sorted by the categories again
 
 
 def move_purchase(txn_id: str, body: PurchaseMoveBody, m: Member) -> dict[str, Any]:

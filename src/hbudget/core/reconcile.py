@@ -62,7 +62,7 @@ class Proposal:
     id: str
     txn_id: str
     row_ids: tuple[str, ...]
-    kind: Literal['ask', 'tolerance', 'card_bundle', 'expected', 'leftover', 'month']
+    kind: Literal['ask', 'tolerance', 'card_bundle', 'expected', 'leftover', 'month', 'same_amount']
     note: str
     total: Cents
     group: str
@@ -393,6 +393,24 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
         n += 1
         proposals.append(Proposal('P%d' % n, t.id, (), 'expected', 'expected item "%s" posted' % e.label,
                                   e.amount if e.direction == 'out' else -e.amount, t.id, False, e.id))
+
+    # a tracked money-out line (a paper check carries no payee) with exactly the amount of an open bill row nothing
+    # else took, and no expected item, due up to PICK_BEFORE days before it: offer the nearest such row (the picker
+    # lists the others). Left alone, the line stays tracked (D-115).
+    for x in tracked:
+        t = next(t for t in prepared.new if t.id == x.txn_id)
+        if x.kind is not RuleKind.TRACK or t.amount >= 0 or t not in free:
+            continue
+        same = [r for r in rows if r.id not in claimed and r.kind is Kind.BILL and r.card is None
+                and r.amount == -t.amount and -s.days_before <= (t.posted - r.due_date).days <= PICK_BEFORE]
+        if not same:
+            continue
+        r = min(same, key=lambda r: (abs((t.posted - r.due_date).days), order_key(r)))
+        n += 1
+        proposals.append(Proposal('P%d' % n, t.id, (r.id,), 'same_amount',
+                                  'tracked by a rule, but %s due %d/%d is exactly this amount: did this pay it?'
+                                  % (r.name, r.due_date.month, r.due_date.day), r.amount, t.id, False))
+        claimed.add(r.id)
     return ReconcileResult(prepared, tuple(auto), tuple(proposals), tuple(tracked), tuple(unknown))
 
 
@@ -631,8 +649,10 @@ def report(applied: Applied, *, dry_run: bool, today: date) -> str:
     # a line the person chose rows for: only what the rows did not take is left without a budget row
     items += [(txn_label(txns[i]), 'not budgeted: %s of it (the rest paid the rows you chose)'
                % fmt(abs(txns[i].amount) - took)) for i, took in applied.assigned if abs(txns[i].amount) > took]
+    paid = {p.txn_id for p in res.proposals if p.id in taken} if res else set()
     items += [(txn_label(txns[x.txn_id]), 'not budgeted: %s' % (rules[x.rule_id].name if x.rule_id in rules
-                                                                 else x.rule_id)) for x in (res.tracked if res else ())]
+                                                                 else x.rule_id))
+              for x in (res.tracked if res else ()) if x.txn_id not in paid and x.txn_id not in covered]
     L += _table(['Transaction', 'Status'], items) if items else ['None.']
     through = res.prepared.through if res else today
     L += ['', '## Budget rows still open (due on or before %d/%d)' % (through.month, through.day), '']

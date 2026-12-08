@@ -6,8 +6,8 @@ from recon_fixture import export, household
 
 from factories import D, budget, chain, row, rule, schedule, series
 from hbudget.core.forecast import compute
-from hbudget.core.models import Horizon, RowState
-from hbudget.core.reconcile import apply, match, prepare, report
+from hbudget.core.models import Direction, Horizon, RowState
+from hbudget.core.reconcile import apply, assignable, match, prepare, report
 
 
 def setup():
@@ -136,3 +136,17 @@ def test_apply_allowance_and_release_the_leftover():
     assert s3.state is RowState.CLEARED and s3.cleared_txn_id is None
     with pytest.raises(ValueError, match='partial'):
         apply(b, res, {p.id: 'reduce'}, today=D(2029, 4, 2))
+
+
+def test_accepting_a_same_amount_offer_clears_the_bill_and_the_line_is_no_longer_unbudgeted():
+    # D-115: a paper check for the water bill; accepted, the forecast stops taking the water bill out a second time
+    b = budget(start=100000, as_of=D(2029, 2, 28), rows=(row('w', 'Water', 12000, D(2029, 3, 1)),),
+               rules=(rule('checks', 'track', ('CHECK #',), direction=Direction.OUT, name='Checks written'),))
+    res = match(b, prepare(chain(100000, [('c', D(2029, 3, 15), -12000, 'CHECK # 101')]), b))
+    assert assignable(b, res)['c'][0] == 'w'          # the line can also be given other rows by hand
+    yes = apply(b, res, {'P1': 'clear'}, today=D(2029, 3, 15))
+    assert next(r for r in yes.budget.rows if r.id == 'w').state is RowState.CLEARED
+    assert 'not budgeted: Checks written' not in yes.report_md and 'accepted P1' in yes.report_md
+    no = apply(b, res, {}, today=D(2029, 3, 15))
+    assert 'not budgeted: Checks written' in no.report_md and 'exactly this amount' in no.report_md
+    assert yes.forecast_after.end == no.forecast_after.end + 12000

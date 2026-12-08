@@ -592,7 +592,7 @@ class Proposal:
     id: str                    # "P1", "P2", ... in creation order
     txn_id: str
     row_ids: tuple[str, ...]   # one row, or a card bundle
-    kind: Literal["ask", "tolerance", "card_bundle", "expected"]
+    kind: Literal["ask", "tolerance", "card_bundle", "expected", "leftover", "month", "same_amount"]
     note: str
     total: Cents               # sum of the rows (ledger sign)
     group: str                 # proposals sharing a txn share a group: pick at most one
@@ -661,6 +661,11 @@ Pass 3, expected items: for each open `ExpectedItem` and each still-unclaimed ne
 `|amount|` within tolerance and `posted` within `[date - days_before, date + days_after]` -> proposal kind
 `expected` (accepting marks the item done; the txn is not matched to a row). Unknown txns that get an expected
 proposal stay listed as unknown until it is accepted.
+
+Pass 4, same amount (D-115): each `track` txn with money out that no expected item took, and an open `bill` row (not
+card-funded, not a spending line, not claimed) of exactly the same amount due from `days_before` after the posting
+to `PICK_BEFORE` (62) days before it -> proposal kind `same_amount` on the nearest such row, which is then claimed.
+The txn stays in `tracked`; accepting clears the row and drops the line from the report's "not budgeted" list.
 
 ### 9.3 Payee rules
 

@@ -230,3 +230,44 @@ def test_a_bill_paid_in_pieces_is_offered_the_months_row():
     # the next month's row when this month has none
     nxt = budget(start=100000, rows=(replace(lawn, due_date=D(2029, 4, 23)),), rules=rules)
     assert match(nxt, prepare(txns, nxt)).proposals[0].row_ids == ('l11',)
+
+
+CHECKS = (rule('checks', 'track', ('CHECK #',), direction=Direction.OUT),)
+
+
+def test_tracked_check_with_an_open_bills_exact_amount_is_offered_that_bill():
+    # D-115: a paper check carries no payee, so the check rule tracks it; an overdue bill of the same amount is offered
+    rows = (row('w', 'Water', 12000, D(2029, 3, 1)), row('e', 'Electric', 9000, D(2029, 3, 2)))
+    r = mini(rows, CHECKS, [('c', D(2029, 3, 15), -12000, 'CHECK # 101')])
+    assert [(x.txn_id, x.rule_id) for x in r.tracked] == [('c', 'checks')]     # still tracked unless accepted
+    assert [(p.txn_id, p.row_ids, p.kind, p.can_reduce) for p in r.proposals] == [('c', ('w',), 'same_amount', False)]
+    assert 'Water due 3/1 is exactly this amount' in r.proposals[0].note
+
+
+def test_same_amount_offer_needs_the_exact_cent_a_bill_row_and_the_date_window():
+    def offered(rows, when=None, amount=-12000):
+        items = [('c', when or D(2029, 3, 15), amount, 'CHECK # 1')]
+        return [p.row_ids for p in mini(rows, CHECKS, items).proposals]
+    water = row('w', 'Water', 12000, D(2029, 3, 1))
+    assert offered((water,), amount=-12001) == []                                        # a cent off
+    assert offered((row('g', 'Grocery', 12000, D(2029, 3, 1), kind='spending'),)) == []  # a budget line
+    assert offered((row('w', 'Water', 12000, D(2029, 3, 1), card='rewards'),)) == []     # paid from a card
+    assert offered((water,), when=D(2029, 5, 3)) == []                                   # 63 days later
+    assert offered((water,), when=D(2029, 5, 2)) == [('w',)]                             # 62 days later
+    assert offered((row('w', 'Water', 12000, D(2029, 3, 28)),)) == []                    # 13 days early
+    assert offered((row('w', 'Water', 12000, D(2029, 3, 27)),)) == [('w',)]              # 12 days early
+
+
+def test_same_amount_offer_skips_rows_a_bill_rule_took_and_deposits():
+    rows = (row('w', 'Water', 12000, D(2029, 3, 1), series_id='water'),)
+    rules = (*CHECKS, rule('water', 'bill', ('CITY WATER',), targets=('water',)))
+    r = mini(rows, rules, [('a', D(2029, 3, 2), -12000, 'CITY WATER'), ('c', D(2029, 3, 3), -12000, 'CHECK # 2')])
+    assert [a.row_id for a in r.auto] == ['w'] and r.proposals == ()
+    dep = mini(rows, (rule('dep', 'track', ('MOBILE DEPOSIT',)),), [('d', D(2029, 3, 3), 12000, 'MOBILE DEPOSIT')])
+    assert dep.proposals == ()
+
+
+def test_same_amount_offers_each_check_its_nearest_unclaimed_row():
+    rows = (row('a', 'Water', 12000, D(2029, 2, 1)), row('b', 'Sewer', 12000, D(2029, 3, 10)))
+    r = mini(rows, CHECKS, [('c1', D(2029, 3, 12), -12000, 'CHECK # 1'), ('c2', D(2029, 3, 13), -12000, 'CHECK # 2')])
+    assert [(p.txn_id, p.row_ids) for p in r.proposals] == [('c1', ('b',)), ('c2', ('a',))]
