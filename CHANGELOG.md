@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.4.1 - 2026-12-08
+
 ### Fixed
 - **Card categories brought in by import can be saved again.** A bill-system import puts no limit on a category's
   keywords, but saving allowed only 50 (and shorter names and keywords than the file format), so one large
