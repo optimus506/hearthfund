@@ -116,6 +116,10 @@ nav.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var
 /* the inline editor under a bill (Change) */
 .bill.editrow { border-top: 1px dashed var(--line); background: var(--bg); padding-top: 10px; padding-bottom: 10px; }
 .bill.editrow .form { grid-template-columns: minmax(0, 220px); }
+/* help text, note and labels: full-width rows under the amount and its buttons, never the 6px stripe column */
+.bill.editrow > .edithelp, .bill.editrow > .editmore { grid-column: 2 / -1; }
+.bill.editrow > .edithelp { margin: 8px 0 4px; }
+.bill.editrow > .editmore { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 240px)); gap: 10px 24px; }
 /* phones: amount, then the status segment on its own full-width row, then the actions */
 @media (max-width: 520px) {
   .bill { grid-template-columns: 6px minmax(0, 1fr); }

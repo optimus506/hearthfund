@@ -9,6 +9,19 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Fixed
+- **Card categories brought in by import can be saved again.** A bill-system import puts no limit on a category's
+  keywords, but saving allowed only 50 (and shorter names and keywords than the file format), so one large
+  category blocked every change on the Card page and through the API. Saving now accepts at least what an import
+  stores: up to 500 keywords a category, keywords up to 80 characters and names up to 120. Over a limit, the Card
+  page names the category and how many to remove before saving (D-114).
+- **A paper check that pays a bill is offered that bill.** A check carries no payee, so a "checks" rule tracked it as
+  not budgeted while the bill stayed open and the forecast counted it twice. When a tracked line has exactly the
+  amount of an open bill due in the last two months, the review now offers that bill to clear (D-115).
+- **The Bills change panel lays out properly again.** Its help text was squeezed into a one-word-wide column over
+  the Note field; it now runs the width of the panel, with Note and Labels side by side below it. A budget line's
+  "Change…" opens the editor directly instead of a strip with a second Change button.
+
 ## 1.4.0 - 2026-12-06
 
 ### Added

@@ -4,6 +4,7 @@ import { loadSummary } from './summary.js';
 
 const msg = $('msg');
 let cats = [];
+let limits = null;                       // save limits from GET /card (D-114)
 let win = 'all';
 let storeCat = '';                       // '' = every category
 try { win = localStorage.getItem('hb.cardwin') === 'recent' ? 'recent' : 'all'; } catch (e) { /* storage off */ }
@@ -142,8 +143,23 @@ $('catAdd').addEventListener('submit', (e) => {
   cats.push({ name, keywords: $('catKw').value.split(',').map((x) => x.trim()).filter(Boolean), bank_categories: [], weekly_series: [], has_own_rows: false });
   $('catName').value = ''; $('catKw').value = ''; renderCats();
 });
+// the save limits (D-114) come with GET /card; name the category that is over one instead of the server's list index
+function overLimit() {
+  if (!limits) return '';
+  if (cats.length > limits.categories) return 'There are ' + cats.length + ' categories; at most ' + limits.categories + ' can be saved.';
+  for (const c of cats) {
+    if (c.keywords.length > limits.keywords) {
+      return c.name + ' has ' + c.keywords.length + ' keywords; at most ' + limits.keywords + ' can be saved. Remove ' + (c.keywords.length - limits.keywords) + '.';
+    }
+    const long = c.keywords.find((k) => k.length > limits.keyword);
+    if (long) return c.name + ': the keyword "' + long.slice(0, 30) + '…" is longer than ' + limits.keyword + ' characters.';
+  }
+  return '';
+}
 $('catSave').addEventListener('click', async (ev) => {
   const b = ev.currentTarget;
+  const over = overLimit();
+  if (over) { say(b, over, 'err'); return; }
   try { await busy(b, () => api('PUT', '/card/categories', { categories: cats })); say(b, 'Categories saved. Existing card rows are re-sorted.', 'ok'); await load(); }
   catch (e) { say(b, e.message, 'err'); }
 });
@@ -157,7 +173,7 @@ document.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click
 async function load() {
   document.querySelectorAll('[data-win]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.win === win)));
   const d = await api('GET', '/card?window=' + win);
-  cats = d.categories; renderSummary(d.summary); renderCats(); fillStoreCats();
+  cats = d.categories; limits = d.limits; renderSummary(d.summary); renderCats(); fillStoreCats();
   await loadStores();
 }
 load().catch((e) => say(msg, e.message, 'err'));

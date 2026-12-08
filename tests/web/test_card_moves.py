@@ -198,3 +198,32 @@ def test_a_merge_import_keeps_the_file_order_of_card_categories(admin):
     assert r.status_code == 200, r.text
     assert [c['name'] for c in admin.api('GET', '/card').json()['categories']] == ['Corner', 'Grocery', 'Fun']
     assert by_category(admin)['Corner'] == 5000
+
+
+def test_categories_an_import_can_store_can_always_be_saved_again(admin, anon):  # noqa: F811 - anon is a fixture
+    """D-114: a merge import has no keyword count, and the file format allows longer names and keywords than saving
+    did, so one category over 50 keywords blocked every category save. What an import stores saves again unchanged
+    from the Card page, the REST API and MCP; the Card page gets the limits to name an over-limit category itself."""
+    name = 'N' * 120                                                       # the schema's longest name
+    kws = ['KW%03d' % i for i in range(499)] + ['K' * 80]                  # 500 keywords, the longest 80 characters
+    doc = ('format: household-budget/bill-system\nversion: 1\nhousehold:\n  name: Test household\n'
+           'card_categories:\n  - name: %s\n    keywords: [%s]\n    bank_categories: [%s]\n'
+           % (name, ', '.join(kws), 'B' * 80)).encode()
+    r = admin.post('/api/h/%d/import/billsystem' % admin.hid, files={'file': ('c.yaml', doc)},
+                   data={'mode': 'merge', 'dry_run': '0'}, headers={'X-CSRF-Token': admin.csrf})
+    assert r.status_code == 200, r.text
+    d = admin.api('GET', '/card').json()
+    assert d['limits']['keywords'] == 500 and d['limits']['name'] == 120
+    cats = [{k: c[k] for k in ('name', 'keywords', 'bank_categories', 'weekly_series', 'has_own_rows')}
+            for c in d['categories']]
+    assert len(cats[0]['keywords']) == 500
+    r = admin.api('PUT', '/card/categories', {'categories': cats})                 # the Card page's Save
+    assert r.status_code == 200, r.text
+    rw = make_token(admin, 'write', name='Agent')
+    r = anon.put('/api/v1/card/categories', headers={'Authorization': 'Bearer ' + rw}, json={'categories': cats})
+    assert r.status_code == 200, r.text
+    out = tool(anon, rw, 'set_card_categories', categories=cats)
+    assert [c['name'] for c in out['categories']] == [name]
+    over = [{**cats[0], 'keywords': cats[0]['keywords'] + ['ONE MORE']}]
+    r = admin.api('PUT', '/card/categories', {'categories': over})
+    assert r.status_code == 400 and 'at most 500' in r.json()['message']

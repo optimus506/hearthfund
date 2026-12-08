@@ -1382,3 +1382,26 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** Longest keyword wins: surprising when a short word is the specific one. Drag and drop: more
   script for the same result, and harder with a keyboard.
 
+## D-114 Card-category saves accept what an import can store (2026-12-07)
+- **Decision:** Saving card categories (Card page, `PUT /api/v1/card/categories`, `set_card_categories`) accepts at
+  least what a bill-system import can store: names up to 120 characters and keywords up to 80 (the schema's
+  lengths), up to 500 keywords and 50 bank categories a category, and up to 200 categories. The numbers live in
+  one place (`CARD_CATEGORY_LIMITS`); the MCP tool's input schema uses them, and `GET /card` sends them so the
+  Card page names a category over a limit, and by how much, before it sends anything.
+- **Why:** The import has no count limit, but saving allowed 50 keywords, 40-character names and keywords. One
+  imported category over that refused every save of the whole list, with an error naming a list index, until
+  someone removed keywords from a category they had not touched.
+- **Alternatives:** The same limit on import: would refuse bill-system files an earlier 1.x release could write,
+  which STABILITY.md promises to keep importing. A startup check for stored categories over the limit: not needed
+  once saving accepts what import stores; the Card page message covers the far-off counts.
+
+## D-115 A tracked line with an open bill's exact amount is offered that bill (2026-12-08)
+- **Decision:** After the other passes, a money-out bank line taken by a `track` rule is offered, as a
+  `same_amount` proposal, the nearest open bill row with exactly the same amount (to the cent) that nothing else
+  took, due up to 62 days before the posting or `days_before` after it. Budget lines and card-funded rows are left
+  out. The line stays tracked until the person accepts; it can also be given other rows by hand.
+- **Why:** A paper check ("CHECK # 101") carries no payee, so a "Checks written" rule tracked it as not budgeted
+  while the water bill it paid stayed open and the forecast took it out twice.
+- **Alternatives:** A rule option "ask, suggest rows by amount": needs a schema change and only helps rules
+  someone thought to set up. Only a report warning: leaves the person to find and clear the row by hand. Matching
+  automatically: an exact amount is a strong hint but not proof, so it stays a proposal.

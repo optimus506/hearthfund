@@ -67,9 +67,9 @@ function editor(r) {
       el('button', { class: 'btn', type: 'button', text: income ? 'Already received' : 'Already paid', onclick: (ev) => rowAction(r, 'done', null, ev.currentTarget) }),
       el('button', { class: 'btn', type: 'button', text: income ? 'Won’t come in' : 'Won’t be paid', onclick: (ev) => rowAction(r, 'remove', null, ev.currentTarget) }),
       el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: cancel })),
-    el('p', { class: 'muted small', text: (income ? 'Already received: the money is in the bank, take it out of the forecast. Won’t come in: it is not coming.'
+    el('p', { class: 'muted small edithelp', text: (income ? 'Already received: the money is in the bank, take it out of the forecast. Won’t come in: it is not coming.'
       : 'Already paid: it has left the bank, take it out of the forecast. Won’t be paid: skip it and keep the money in the budget.') + ' Both can be undone.' }),
-    noteForm(r), labelsForm(r));
+    el('div', { class: 'editmore' }, noteForm(r), labelsForm(r)));
 }
 
 // a note on this one row ("paid by phone"); saved on its own, an empty note clears it
@@ -244,7 +244,10 @@ function billRow(r, d) {
     r.spending ? ' · budget line' : null,
     r.note ? el('span', { class: 'note', text: ' · ' + r.note }) : null);
   const itemNotes = r.series_id && (d.series.find((s) => s.id === r.series_id) || {}).notes;
-  const flip = () => { toggle(state.open, r.id); if (!state.open.has(r.id) && state.editing === r.id) closeEditor(); renderList(); };
+  // a budget line has no status to choose, so its "Change…" opens the editor itself, not a strip holding a second Change
+  const direct = r.spending && !removed && !changed && can('editor');
+  const flip = direct ? () => openEditor(r.id)
+    : () => { toggle(state.open, r.id); if (!state.open.has(r.id) && state.editing === r.id) closeEditor(); renderList(); };
   const right = el('div', { class: 'right' }, el('span', { class: 'amt num' }, changed ? el('span', { class: 'was', text: money(r.amount_was) }) : null, money(r.amount)));
   const label = r.spending || removed ? (removed ? 'Undo…' : 'Change…') : statusText(r);
   right.append(el('button', { class: 'pill' + (r.spending || removed ? ' plain' : ' s-' + r.status), type: 'button', 'aria-expanded': String(open),
@@ -252,7 +255,7 @@ function billRow(r, d) {
   const row = el('div', { class: 'bill compact' + (removed ? ' removed' : '') + (open ? ' open' : ''), 'data-status': removed || r.spending ? 'none' : r.status },
     el('i', { class: 'stripe' }), el('div', { class: 'what', onclick: flip }, el('span', { class: 'name', title: itemNotes || null }, r.name, ...(removed ? [] : labelChips(r, d.cards))), meta), right);
   const out = [row];
-  if (open) {
+  if (open && !direct) {
     const acts = el('div', { class: 'acts' });
     if (!r.spending && !removed) acts.append(segment(r));
     if (removed || changed) acts.append(el('button', { class: 'btn', type: 'button', text: 'Undo', disabled: !can('editor'), onclick: (ev) => rowAction(r, 'undo', null, ev.currentTarget) }));

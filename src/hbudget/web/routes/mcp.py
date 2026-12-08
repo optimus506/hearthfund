@@ -24,6 +24,7 @@ from hbudget.core.reconcile import ReconcileError
 from hbudget.db import connection
 from hbudget.io import ImportProblem
 from hbudget.web.deps import ApiError
+from hbudget.web.routes import api_household as hh
 from hbudget.web.routes import api_v1 as v1
 
 router = APIRouter()
@@ -68,7 +69,8 @@ RULE = {'name': {'type': 'string', 'minLength': 1, 'maxLength': 60},
                     'description': 'Series ids or one-off row names it clears (see list_rules)'},
         'card': {'type': ['string', 'null'], 'maxLength': 40}, 'note': {'type': 'string', 'maxLength': 300}}
 DATE = {'type': 'string', 'pattern': r'^\d{4}-\d{2}-\d{2}$', 'description': 'YYYY-MM-DD'}
-CATEGORY = {'type': 'string', 'minLength': 1, 'maxLength': 40,
+_CL = hh.CARD_CATEGORY_LIMITS   # the same limits as the Card page and the REST API (D-114)
+CATEGORY = {'type': 'string', 'minLength': 1, 'maxLength': _CL['name'],
             'description': 'A card category name (see list_card_categories), or Other'}
 
 
@@ -211,16 +213,18 @@ TOOLS = [
          'put specific keywords above general ones. Start from list_card_categories and send every category back: '
          'one left out is deleted. merchants left out keeps the stores the category had. Stored purchases are '
          're-sorted (purchases moved by hand stay). Needs a write token.', 'editor',
-         {'categories': {'type': 'array', 'maxItems': 50, 'items': {
+         {'categories': {'type': 'array', 'maxItems': _CL['categories'], 'items': {
              'type': 'object', 'required': ['name'], 'additionalProperties': False, 'properties': {
-                 'name': {'type': 'string', 'minLength': 1, 'maxLength': 40},
-                 'keywords': {'type': 'array', 'maxItems': 50,
-                              'items': {'type': 'string', 'minLength': 1, 'maxLength': 40}},
-                 'bank_categories': {'type': 'array', 'maxItems': 20, 'items': {'type': 'string', 'maxLength': 60}},
-                 'weekly_series': {'type': 'array', 'maxItems': 20, 'items': {'type': 'string', 'maxLength': 120}},
+                 'name': {'type': 'string', 'minLength': 1, 'maxLength': _CL['name']},
+                 'keywords': {'type': 'array', 'maxItems': _CL['keywords'],
+                              'items': {'type': 'string', 'minLength': 1, 'maxLength': _CL['keyword']}},
+                 'bank_categories': {'type': 'array', 'maxItems': _CL['bank_categories'],
+                                     'items': {'type': 'string', 'maxLength': _CL['bank_category']}},
+                 'weekly_series': {'type': 'array', 'maxItems': _CL['weekly_series'],
+                                   'items': {'type': 'string', 'maxLength': 120}},
                  'has_own_rows': {'type': 'boolean'},
-                 'merchants': {'type': 'array', 'maxItems': 2000,
-                               'items': {'type': 'string', 'minLength': 1, 'maxLength': 80}}}}}},
+                 'merchants': {'type': 'array', 'maxItems': _CL['merchants'],
+                               'items': {'type': 'string', 'minLength': 1, 'maxLength': _CL['merchant']}}}}}},
          ('categories',), lambda c, categories: v1.op_set_card_categories(c, categories), destructive=True),
     Tool('get_card_spending', 'Card spending', 'Card purchases totalled per category and week or month, with the '
          'plan of the budgeted categories (from their weekly budget lines). Default: this month and the two before '
