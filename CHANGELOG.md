@@ -23,6 +23,9 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - A small surprise for the curious, somewhere in the footer. It runs entirely in your browser and keeps no data
   but a best score there (D-124).
 
+### Fixed
+- **Image:** the C library (glibc) in the image is upgraded to Debian's fixed version (CVE-2026-136270).
+
 ## 1.5.0 - 2026-12-09
 
 ### Added
