@@ -18,6 +18,8 @@ RUN pip install --require-hashes -r requirements.lock \
 COPY pyproject.toml README.m[d] LICENSE* ./
 RUN test -f README.md || echo "# Hearthfund" > README.md
 COPY src ./src
+# the release notes the app shows after an upgrade (D-122)
+COPY CHANGELOG.md ./src/hbudget/CHANGELOG.md
 RUN pip install --no-deps --no-build-isolation . \
  && pip uninstall -y setuptools pip \
  && python -m compileall -q /opt/venv
@@ -45,10 +47,11 @@ RUN groupadd --system --gid 10001 hbudget \
  && rm -rf /usr/local/lib/python3.*/ensurepip
 # security fixes Debian has published since the pinned base image was built (zlib1g CVE-2026-76844 and
 # CVE-2026-85091, 2026-11-09; libzstd1 CVE-2026-124851, 2026-12-02; OpenSSL CVE-2026-107494 and
-# CVE-2026-124709, 2026-12-06), applied while apt is still here; drop a package once a newer base digest carries it
+# CVE-2026-124709, 2026-12-06; glibc CVE-2026-136270, 2026-12-09), applied while apt is still here; drop a package
+# once a newer base digest carries it
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libssl3t64 openssl \
-      openssl-provider-legacy \
+      openssl-provider-legacy libc6 libc-bin \
  && rm -rf /var/lib/apt/lists/*
 RUN dpkg --purge --force-remove-essential --force-remove-protected apt \
       $(dpkg-query -W -f='${binary:Package}\n' 'libapt-pkg*') \

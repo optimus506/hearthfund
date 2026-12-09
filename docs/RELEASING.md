@@ -9,6 +9,8 @@ attached, and a GitHub release is made with the version's CHANGELOG.md section a
 ## Steps
 
 1. While working, add each user-visible change under `## Unreleased` in CHANGELOG.md (Added / Changed / Fixed).
+   Write for the people who use the app: the version's section is also what each of them sees in "What's new"
+   the first time they sign in after the upgrade (D-122).
 2. On an up-to-date `main` with a clean working tree:
 
    ```sh

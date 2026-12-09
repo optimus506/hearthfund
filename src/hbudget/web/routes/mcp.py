@@ -184,6 +184,12 @@ TOOLS = [
          lambda c: v1.op_goals(c)),
     Tool('get_checkup', 'Bill check-up', 'Each bill compared with what the bank actually shows.', 'viewer', {}, (),
          lambda c: v1.op_checkup(c)),
+    Tool('get_budget_vs_actual', 'Budget vs actual', 'Each recurring item, month by month: planned (its original '
+         'budget, before hand changes) against actual (bank postings that paid it, partial payments and card '
+         'charges). actual null = marked paid with no bank record. Flags: open, changed, removed, no_record, '
+         'shared (one posting paid several rows; split by amount). verdict ok/over/under uses the variance setting.',
+         'viewer', {'months': {'type': 'integer', 'minimum': 1, 'maximum': 24, 'default': 6}}, (),
+         lambda c, months=6: v1.op_budget_vs_actual(c, months)),
     Tool('card_transfer_plan', 'Card transfer', 'How much to move from checking to a credit card: its open '
          'card-funded rows (bills and spending paid with the card) due through `through` (default: the day before '
          'the next payday), late ones included, and their total. get_paydays has the same per pay period as '

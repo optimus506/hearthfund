@@ -1511,3 +1511,44 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** Matching spending rows by card category (too loose: any coffee would eat the grocery budget).
   Matching purchases from CSV card uploads too (no card account is known for them). A fixed 14-day stale age
   (households paid monthly would be reminded every week).
+
+## D-122 "What's new" after an upgrade, from CHANGELOG.md (2026-12-09)
+- **Decision:** The first time each user opens a page after the server is upgraded, a window shows the release
+  notes they have not seen: the CHANGELOG.md sections newer than the release they last saw, up to the running
+  one (at most five). Got it (or closing the window) marks them seen for that user (`users.seen_version`,
+  migration 0029). A new user starts on the running release and sees nothing until the next upgrade; users from
+  before this feature see the running release's notes once. The footer's "what's new" shows the latest three at
+  any time. Not while a temporary password must be changed. The image carries a copy of CHANGELOG.md in the
+  package; the notes' Markdown is rendered as text, never as HTML.
+- **Why:** The user asked for release notes to pop up on the first sign-in after an upgrade; CHANGELOG.md is
+  already written for each release, so it stays the one place notes are written.
+- **Alternatives:** Per household (every member should see them, and an admin with no household too). A banner
+  instead of a window (easy to miss after an upgrade). A separate notes file (two places to keep in step).
+
+## D-123 Budget vs actual per item, month by month, from the ledger rows (2026-12-09)
+- **Decision:** Bills > Check-up gets a "Budget vs actual, by month" table: a row per recurring item, a
+  column per month (3, 6 or 12, the current one included), totals for pay, bills and spending. Planned is the
+  row's **original** budget: a hand change is marked but compares with what the row started at (user). Actual is
+  what paid the row: partial payments, card charges from it (D-119) and the clearing posting; one posting that
+  cleared several rows is split by their amounts so the shares add up to it. A row marked paid with no posting
+  shows "no record", not $0; a removed row counts as planned with nothing paid. Months follow the occurrence date
+  before a weekend shift. One-off rows are left out. Computed on demand; no migration.
+- **Why:** The roadmap's first post-1.0 item. The rows already keep their budget and the postings that paid
+  them, so the history is there without a new table. Comparing with the original budget shows how good the
+  plan was, which a corrected amount would hide.
+- **Alternatives:** The changed amount as planned (only unexpected changes would show). Its own page under Money
+  (Check-up already compares with the bank; user). Category subtotals (categories over lines were set aside in
+  D-118). Series amounts as planned (a later change to the series would rewrite past months).
+
+## D-124 An easter egg: seven clicks on the footer name open a tiny space shooter (2026-12-09)
+- **Decision:** Seven quick clicks (within 3 seconds) on "Hearthfund" in the footer open "Hearth flight" in a
+  window (the user's idea and theme): a hearth flickers and turns into a ship that shoots asteroids and
+  dodges falling embers. Drawn on a canvas in code, no images, sounds or outside code; its script loads only when
+  opened. Keyboard (arrows or W/S, Space) and touch (hold and drag, fires while held); Esc or Close ends it; it
+  pauses when the tab is hidden and calms the effects under "reduce motion". The best score is kept in the
+  browser's localStorage only. The footer's version number becomes the "what's new" link (user), replacing the
+  separate "(what's new)" text.
+- **Why:** A bit of personality the user asked for, at no cost to pages that never open it.
+- **Alternatives:** A logo trigger (the header has none). Sending scores to the server (data the app does not
+  need).
+

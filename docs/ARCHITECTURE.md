@@ -863,6 +863,13 @@ class CheckUp:    since: date | None; through: date | None; transactions: int; b
                   cap_weeks: tuple[tuple[str, tuple[tuple[date, Cents], ...]], ...]   # cap id -> (week, total)
 ```
 
+Budget vs actual (`hbudget.core.budgetactual.compute(budget, history, *, today, months=6) -> Report`, D-123):
+per recurring item and month (by the row's nominal date), planned = the row's original budget (`amount_was` +
+`paid_at_change` after a hand change, else amount + paid + what was charged to a card from it), actual = partial
+payments + card charges + the clearing posting (a posting that cleared several rows is split by their amounts,
+largest remainder). Cleared with no posting or charge: actual None (`no_record`). Removed: planned, nothing paid.
+Computed from the ledger rows on demand; no table of its own.
+
 ### 11.3 Card (`hbudget.core.cards`)
 
 Recurring charges (`hbudget.core.subscriptions.detect`, D-084): monthly and yearly same-amount charges per payee in
@@ -1282,7 +1289,7 @@ first one with sample data and checks nothing is lost. The app runs `migrate` at
 
 ```
 users(id PK, username UNIQUE, password_hash, is_admin, created_at, disabled, password_changed_at,
-      must_change_password)
+      must_change_password, seen_version)
 sessions(token_hash PK, user_id FK, csrf_token, created_at, last_seen, expires_at, user_agent)
 login_attempts(id PK, username, ip, at, ok)          -- rows older than 30 days are purged at start-up and daily
 login_backoff(kind CHECK IN (user, ip), key, reject_until, failures, PK(kind, key))   -- "reject until T" (D-036)
@@ -1448,7 +1455,15 @@ next 8 weeks) are hidden behind "Show more".
   reset of another user, an owner creating a member; typed or generated with `users.generate_password`, shown
   once) is temporary: `must_change_password` makes `current_auth` raise `NeedPasswordChange` (pages redirect to
   `/account`, the session API answers 403 `password_change_required`; `/account*` and `/logout` stay open) until
-  the user sets their own, which may not be the one given. Access tokens are unaffected. At most 2
+  the user sets their own, which may not be the one given. Access tokens are unaffected.
+- What's new (D-122): `users.seen_version` is the release whose notes the user has seen; a new user starts on the
+  running version, users from before migration 0029 have none. While it differs from the running version (and the
+  password is not temporary), every page's `<body>` carries `data-whats-new` and `whatsnew.js` opens a window with
+  `GET /api/whats-new`: the CHANGELOG.md sections newer than `seen_version` up to the running one (at most 5; with
+  none seen, the running version's only), parsed by `hbudget.releasenotes` from the copy the image build puts in
+  the package (`src/hbudget/CHANGELOG.md`, git-ignored) or the checkout's. Closing it sends
+  `POST /api/whats-new/seen`. The footer's "what's new" opens the latest three (`?all=true`) at any time. The notes'
+  small Markdown (headings, items, bold, italic, code) is built as text nodes, never as HTML. At most 2
   scrypt computations run at once (an `asyncio.Semaphore`, the work in a thread); a login waits at most about 2 s
   for a free slot and otherwise gets **503** ("busy, try again") without hashing. An unknown username is checked
   against a fixed dummy hash so timing does not reveal which usernames exist.

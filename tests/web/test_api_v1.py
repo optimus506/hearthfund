@@ -122,6 +122,8 @@ def test_read_endpoints(admin, anon):
     assert me['token']['scope'] == 'read' and me['today'] == '2029-03-01'
     assert get(anon, '/goals', t).json()['goals'] == []
     assert tool(anon, t, 'get_goals')['goals'] == []
+    assert len(tool(anon, t, 'get_budget_vs_actual', months=3)['budget_vs_actual']['months']) == 3
+    assert 'from 1 to 24' in tool(anon, t, 'get_budget_vs_actual', months=30)
     s = get(anon, '/summary', t).json()
     assert {'balance', 'low', 'low_date', 'alerts', 'unscheduled'} <= set(s)
     b = get(anon, '/bills', t, params={'days': 10}).json()
@@ -144,6 +146,8 @@ def test_read_endpoints(admin, anon):
     assert 'debt_free_on' in post(anon, '/debts/payoff', t, {'method': 'snowball'}).json()
     assert 'flow' in get(anon, '/report', t, params={'view': 'planned'}).json()
     assert 'checkup' in get(anon, '/checkup', t).json()
+    bva = get(anon, '/budget-vs-actual', t, params={'months': 2}).json()['budget_vs_actual']
+    assert len(bva['months']) == 2 and {'lines', 'totals', 'variance_pct'} <= set(bva)
 
 
 def test_agent_reports(admin, anon):

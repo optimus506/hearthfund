@@ -14,6 +14,7 @@ from hbudget.core import labels as label_rules
 from hbudget.core import parts as part_rules
 from hbudget.core import payoff as po
 from hbudget.core.alerts import Alert
+from hbudget.core.budgetactual import Report as BudgetActual
 from hbudget.core.cards import OTHER, CardSummary, Period, Store, store
 from hbudget.core.checkup import CheckUp
 from hbudget.core.flow import Flow
@@ -345,6 +346,18 @@ def checkup(c: CheckUp, budget: Budget, drift: Sequence[Drift] = ()) -> J:
             'cap_weeks': [_cap(cap_id, periods, caps.get(cap_id)) for cap_id, periods in c.cap_weeks],
             'tracked': [{'rule_id': rid, 'name': name, 'weeks': [[iso(d), v] for d, v in weeks]}
                         for rid, name, weeks in c.tracked]}
+
+
+def budget_vs_actual(r: BudgetActual) -> J:
+    """Amounts are magnitudes in cents; `actual` None means no bank record (marked paid by hand)."""
+    return {'months': [iso(m) for m in r.months], 'variance_pct': r.variance_bp / 100,
+            'lines': [{'series_id': x.series_id, 'name': x.name, 'kind': str(x.kind), 'planned': x.planned,
+                       'actual': x.actual, 'planned_with_actual': x.planned_known, 'verdict': x.verdict,
+                       'months': [{'month': iso(c.month), 'planned': c.planned, 'actual': c.actual, 'rows': c.rows,
+                                   'flags': list(c.flags), 'verdict': c.verdict} for c in x.cells]}
+                      for x in r.lines],
+            'totals': [{'kind': str(k), 'months': [{'month': iso(m), 'planned': p, 'actual': a} for m, p, a in t]}
+                       for k, t in r.totals]}
 
 
 def _cap(cap_id: str, periods: Any, rule: Any) -> J:

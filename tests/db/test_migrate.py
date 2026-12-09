@@ -29,9 +29,9 @@ def test_available_is_numbered_without_gaps() -> None:
 def test_from_empty_and_idempotent(db_file: Path) -> None:
     c = connection.open(db_file)
     assert migrate.current_version(c) == 0
-    assert migrate.migrate(c, db_file, now=NOW) == list(range(1, 29))
-    assert migrate.current_version(c) == 28
-    assert migrate.applied(c) == list(range(1, 29))
+    assert migrate.migrate(c, db_file, now=NOW) == list(range(1, 30))
+    assert migrate.current_version(c) == 29
+    assert migrate.applied(c) == list(range(1, 30))
     assert {'users', 'households', 'ledger_rows', 'upload_txns', 'audit_log', 'schema_migrations'} <= _tables(c)
     assert migrate.migrate(c, db_file) == []
     assert not (db_file.parent / 'backups').exists()        # an empty database needs no backup
@@ -60,7 +60,7 @@ def test_step_by_step_upgrade_keeps_data_and_backs_up(db_file: Path, monkeypatch
     c.execute("INSERT INTO audit_log (household_id, at, user_id, action) VALUES (1, 'x', 1, 'old.entry')")
     c.commit()
     monkeypatch.setattr(migrate, 'available', lambda: every)
-    assert migrate.migrate(c, db_file, now=NOW) == list(range(2, 29))
+    assert migrate.migrate(c, db_file, now=NOW) == list(range(2, 30))
     assert c.execute('SELECT name, version FROM households').fetchone()[:] == ('H', 0)
     assert c.execute('SELECT username FROM users').fetchone()[0] == 'u'
     assert c.execute('SELECT name, amount FROM ledger_rows').fetchone()[:] == ('Rent', 90000)
@@ -107,7 +107,7 @@ def test_gap_in_numbering_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
 def test_memory_database_and_private_umask(tmp_path: Path) -> None:
     c = connection.open(':memory:')
-    assert migrate.migrate(c, ':memory:') == list(range(1, 29))
+    assert migrate.migrate(c, ':memory:') == list(range(1, 30))
     c.close()
     assert connection.db_path(tmp_path) == tmp_path / 'hbudget.db'
     with connection.private_umask():
@@ -149,7 +149,7 @@ def test_backup_to_copies_the_live_database(conn: sqlite3.Connection, tmp_path: 
 def test_applied_does_not_commit_the_callers_transaction(conn: sqlite3.Connection) -> None:
     conn.execute('BEGIN')
     conn.execute("INSERT INTO app_settings VALUES ('pending', '1')")
-    assert migrate.applied(conn) == list(range(1, 29))
+    assert migrate.applied(conn) == list(range(1, 30))
     conn.rollback()
     assert conn.execute("SELECT 1 FROM app_settings WHERE key = 'pending'").fetchone() is None
 
@@ -169,7 +169,7 @@ def test_0004_back_fills_the_per_upload_values(db_file: Path, monkeypatch: pytes
     c.execute("INSERT INTO upload_txns (household_id, upload_id, txn_id, file_index) VALUES (1, 'u1', 't1', 0)")
     c.commit()
     monkeypatch.setattr(migrate, 'available', lambda: every)
-    assert migrate.migrate(c, db_file, now=NOW) == list(range(4, 29))
+    assert migrate.migrate(c, db_file, now=NOW) == list(range(4, 30))
     assert repo.upload_txns(c, 1, 'u1') == [BankTxn(id='t1', posted=date(2029, 1, 2), amount=-5000,
                                                     description='SHOP', balance=95000, category='Shopping')]
     c.close()
@@ -182,7 +182,7 @@ def test_0009_gives_open_series_rows_the_series_card(db_file: Path, monkeypatch:
     from hbudget.core.models import Cadence, RowState, Schedule
     from hbudget.db import repo
     every = migrate.available()
-    monkeypatch.setattr(migrate, 'available', lambda: every[:8] + every[18:19] + every[25:28])  # before 0009
+    monkeypatch.setattr(migrate, 'available', lambda: every[:8] + every[18:19] + every[25:29])  # before 0009
     c = connection.open(db_file)
     migrate.migrate(c, db_file, now=NOW)
     hid = repo.create_household(c, 'H', as_of=D(2029, 3, 1))
@@ -208,7 +208,7 @@ def test_0015_keeps_the_dates_of_items_with_a_leftover_every_n(db_file: Path, mo
     from hbudget.core.models import Cadence, Schedule
     from hbudget.db import repo
     every = migrate.available()
-    monkeypatch.setattr(migrate, 'available', lambda: every[:14] + every[18:19] + every[25:28])  # before 0015
+    monkeypatch.setattr(migrate, 'available', lambda: every[:14] + every[18:19] + every[25:29])  # before 0015
     c = connection.open(db_file)
     migrate.migrate(c, db_file, now=NOW)
     hid = repo.create_household(c, 'H', as_of=D(2029, 3, 1))
@@ -262,7 +262,7 @@ def test_0022_links_left_behind_rows_to_the_item_that_came_back(db_file: Path, m
     from hbudget.core.models import Cadence, Schedule
     from hbudget.db import repo
     every = migrate.available()
-    monkeypatch.setattr(migrate, 'available', lambda: every[:21] + every[25:28])  # before 0022
+    monkeypatch.setattr(migrate, 'available', lambda: every[:21] + every[25:29])  # before 0022
     c = connection.open(db_file)
     migrate.migrate(c, db_file, now=NOW)
     hid = repo.create_household(c, 'H', as_of=D(2029, 3, 1))

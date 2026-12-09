@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hbudget import __version__
 from hbudget.core import alerts as alerts_mod
+from hbudget.core import budgetactual as ba_mod
 from hbudget.core import (
     cardbucket,
     cards,
@@ -1529,6 +1530,13 @@ def get_checkup(m: Viewer) -> dict[str, Any]:
     hist = history(m)
     drift = suggest_mod.drifting(b, hist, repo.list_card_txns(m.conn, m.hid), today=m.today)
     return {'checkup': views.checkup(checkup.compute(hist, b), b, drift)}
+
+
+@router.get('/budget-vs-actual')
+def get_budget_vs_actual(m: Viewer, months: Annotated[int, Query(ge=1, le=24)] = 6) -> dict[str, Any]:
+    """Planned against paid per recurring item, month by month, the current month included (D-123)."""
+    return {'budget_vs_actual': views.budget_vs_actual(ba_mod.compute(load(m), history(m), today=m.today,
+                                                                       months=months))}
 
 
 @router.get('/recurring')

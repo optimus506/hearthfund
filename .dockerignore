@@ -5,6 +5,7 @@
 !requirements-build.lock
 !pyproject.toml
 !README.md
+!CHANGELOG.md
 !LICENSE
 !src/
 !docker/healthcheck.py

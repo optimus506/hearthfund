@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from hbudget import demo
+from hbudget import demo, releasenotes
 from hbudget.core import qr, totp
 from hbudget.db import repo, twofactor, users
 from hbudget.web.app import SETUP_HASH_KEY, SETUP_TOKEN_FILE
@@ -269,6 +269,26 @@ def setup(request: Request, conn: Conn, token: Annotated[str, Form(max_length=12
 
 
 # ---------------------------------------------------------------- account
+
+@router.get('/api/whats-new')
+def whats_new(request: Request, auth: CurrentAuth, all: bool = False) -> dict[str, Any]:
+    """Release notes (D-122): those the user has not seen since the last upgrade, or with `all` the latest few."""
+    current: str = request.app.state.version
+    if all:
+        notes = releasenotes.latest(current)
+    elif auth.user.seen_version == current:
+        notes = []
+    else:
+        notes = releasenotes.between(auth.user.seen_version, current)
+    return {'version': current, 'seen': auth.user.seen_version,
+            'notes': [{'version': n.version, 'date': n.date, 'text': n.text} for n in notes]}
+
+
+@router.post('/api/whats-new/seen')
+def whats_new_seen(request: Request, conn: Conn, auth: CurrentAuth) -> dict[str, Any]:
+    users.set_seen_version(conn, auth.user.id, request.app.state.version)
+    return {'ok': True}
+
 
 @router.get('/account', response_class=HTMLResponse)
 def account_page(request: Request, conn: Conn, auth: CurrentAuth) -> Response:
