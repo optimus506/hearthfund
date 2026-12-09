@@ -273,6 +273,21 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.reload()
         page.wait_for_function('v => document.querySelector("#pExtraFrom").value === v', arg=line_id)
         assert page.is_hidden('#pExtraField')
+        # a card with a limit shows the credit left, and the cards together under the table (D-116)
+        page.fill('#dName', 'Test card')
+        page.select_option('#dKind', 'credit_card')
+        for sel, val in (('#dBal', '250'), ('#dApr', '20'), ('#dPay', '25'), ('#dLimit', '1000')):
+            page.fill(sel, val)
+        page.click('#dSave')
+        page.wait_for_selector('#debtTable tr:has-text("Test card") small >> text=$750 left')
+        page.wait_for_selector('#debtCredit >> text=in limits', state='visible')
+        page.click('#debtTable tr:has-text("Test card") button:has-text("Edit")')
+        assert page.is_hidden('#dLimitHint')               # typed in, no bank: nothing to say
+        page.click('#dCancel')
+        row = page.locator('#debtTable tr:has-text("Test card")')
+        row.locator('button:has-text("Delete")').click()
+        row.locator('button:has-text("Delete")').click()
+        page.wait_for_selector('#debtTable tr:has-text("Test card")', state='detached')
         page.goto(h + '/bills')
         page.wait_for_selector('#strip a b')
         strip = page.inner_text('#strip')
@@ -297,7 +312,14 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         note_box = page.locator('#groups .editrow input[id^="note-"]').bounding_box()
         assert help_box and note_box and help_box['width'] > 400
         assert help_box['y'] + help_box['height'] <= note_box['y']
-        page.locator('#groups .editrow button:has-text("Cancel")').click()
+        # Charged to credit card (D-119): part of the line goes into the card's bucket above the list, the rest
+        # stays on the line; Undo in the bucket puts it back
+        page.locator('#groups .editrow input[id^="chamt-"]').fill('1.25')
+        page.locator('#groups .editrow button:has-text("Charge it")').click()
+        page.wait_for_selector('#groups .group.bucket >> text=Charged by hand $1.25')
+        page.wait_for_selector('#groups .bill .meta >> text=$1.25 charged to')
+        page.locator('#groups .group.bucket button:has-text("Undo")').first.click()
+        page.wait_for_selector('#groups .group.bucket', state='detached')
         page.wait_for_selector('#groups .editrow', state='detached')
         page.goto(h + '/bills')
         page.wait_for_selector('#groups .bill .pill')
@@ -394,8 +416,17 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         assert page.input_value('#sCadence') == 'monthly:3'
         page.fill('#sInterval', '4')                         # no choice of its own: plain Monthly, every 4
         assert page.input_value('#sCadence') == 'monthly' and page.is_visible('#sCadenceHint')
+        page.click('#sPartAdd')                              # a breakdown (D-118): the total says what is left
+        page.locator('#sParts .part-row').nth(0).locator('.part-name').fill('Bins')
+        page.locator('#sParts .part-row').nth(0).locator('.part-amount').fill('50')
+        assert 'left to assign' in page.inner_text('#sPartsSum')
+        page.click('#sPartAdd')                              # a new part starts with what is left
+        assert page.locator('#sParts .part-row').nth(1).locator('.part-amount').input_value() == '25.00'
+        page.locator('#sParts .part-row').nth(1).locator('.part-name').fill('Recycling')
+        assert 'all assigned' in page.inner_text('#sPartsSum')
         page.click('#sSave')
         page.wait_for_selector('#seriesList tr:has-text("Trash pickup") >> text=Every 4 months')
+        page.wait_for_selector('#seriesList tr:has-text("Trash pickup") .parts-line >> text=Recycling $25.00')
         page.click('#seriesList tr:has-text("Trash pickup") >> text=Delete')
         page.click('#seriesList tr:has-text("Trash pickup") >> text=Delete future rows too?')
         page.wait_for_selector('#seriesList tr:has-text("Trash pickup")', state='detached')
@@ -469,6 +500,18 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
             problems.remove(x)
         import sqlite3
         db = sqlite3.connect(data / 'hbudget.db')            # each code works once: forget the step just used
+        db.execute('UPDATE users SET totp_last_step = NULL')
+        db.commit()
+        # a generated password is shown once, to copy (D-117)
+        page.fill('#mUser', 'kai')
+        page.check('#mGen')
+        assert page.is_disabled('#mPass')
+        page.once('dialog', lambda d: d.accept(totp.code_at(secret, time.time())))
+        page.click('#addForm button[type=submit]')
+        page.wait_for_selector('#mMadePass')
+        assert len(page.inner_text('#mMadePass')) == 23 and page.is_enabled('#mPass')
+        for x in [x for x in problems if ('/members' in x and '403' in x) or 'status of 403' in x]:
+            problems.remove(x)
         db.execute('UPDATE users SET totp_last_step = NULL')
         db.commit()
         db.close()

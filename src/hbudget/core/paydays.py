@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
+from hbudget.core.cardbucket import is_item
 from hbudget.core.forecast import Forecast
 from hbudget.core.ledger import ordered
 from hbudget.core.models import Budget, Cents, Kind, LedgerRow, RowState
@@ -47,7 +48,10 @@ def periods(budget: Budget, f: Forecast, *, today: date, count: int = 4) -> list
     bounds: list[date | None] = [None, *pays[:count]]
     out: list[PayPeriod] = []
     opening = f.start
-    rows = [r for r in ordered(budget.rows) if r.state is RowState.OPEN and r.kind is not Kind.INCOME]
+    by_id = budget.series_by_id()
+    # what is already in a card's bucket is shown as the bucket (D-119), not as bills due or a move to plan
+    rows = [r for r in ordered(budget.rows) if r.state is RowState.OPEN and r.kind is not Kind.INCOME
+            and not is_item(r, by_id, today)]
     for i in range(min(count, len(bounds))):
         lo_d, hi_d = bounds[i], bounds[i + 1] if i + 1 < len(bounds) else None
 

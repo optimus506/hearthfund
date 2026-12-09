@@ -73,6 +73,7 @@ hearthfund/
       rules.py             payee rule matching (section 9.3)
       reconcile.py         (section 9)
       payoff.py            (section 10)
+      credit.py            credit cards: limit, available credit, share used, totals (section 10, D-116)
       flow.py              Sankey data (section 11.1)
       checkup.py           budget vs actual (section 11.2)
       cards.py             card categories and weekly summary (section 11.3)
@@ -207,6 +208,7 @@ class LedgerRow:
     cleared_txn_id: str | None = None
     cleared_on: date | None = None
     note: str = ""
+    charge: Charge | None = None     # a card-bucket item (D-119): Charge(from_row, by, took)
 
 @dataclass(frozen=True, slots=True)
 class Horizon:
@@ -529,6 +531,7 @@ class Alert:
 | cap (warn) | for each `CapRule`: the current period's total of matching postings in `history` exceeds `amount` (also reports the running per-period average) |
 | unscheduled (warn) | open bill rows (not spending, not income) with status NONE and `due_date <= today + unscheduled_days` |
 | expected_late (info) | open expected items with `date < today - expected_grace_days` |
+| card_bucket_stale (warn) | card-bucket items waiting longer than a pay period (`cardbucket.stale`, D-121); `row_id` is the oldest |
 
 The summary strip shows balance, low + date, year end and the count of active alerts; the alert list sits under it.
 
@@ -634,13 +637,22 @@ Pass 1, per new txn (oldest first): classify with `rules.classify(t, budget.rule
 
 Pass 2, deferred txns in order (rows are reserved as proposals are made, so proposals never overlap):
 - `card`: `rule.card` is required for this kind (the schema and `billsystem.check` enforce it; a card rule without a
-  card matches no rows rather than every row without a card). Candidates are open rows with `row.card == rule.card`
+  card matches no rows rather than every row without a card). First the card's bucket (D-120): its open bucket items
+  (`cardbucket.is_item` on the posting date), oldest first, each paid in full while the payment lasts; the item it
+  runs out on is paid in part (`Proposal.part = (row id, amount)`, applied with `reduce_row`, the rest stays in the
+  bucket). Whatever is left then goes to the card-funded rows as below. Candidates are open rows with `row.card == rule.card`
   (and `rule.card is not None`), positive,
   with `due_date <= t.posted`, sorted oldest first; when there is none, the card's rows dated up to
   `CARD_AHEAD_DAYS` (7) after the payment instead, and the note ends "; dated after the payment" (D-107). Greedy: keep adding while the total is below the payment, and
   stop before a row that would take the total further from the payment than it already is (always take at least
-  one). Proposal kind `card_bundle`, note "card payment covers these card-funded rows ($total of $payment)".
-  None -> `Unknown("card payment, but no open card-funded rows dated up to 7 days after it")`.
+  one). Proposal kind `card_bundle`, note "card payment covers these rows ($total of $payment)". What is left after
+  all of it, when the card is a credit-card account, is `Proposal.credit`: accepting the proposal adds it to the
+  card's `Account.moved_ahead` (its credit), and the next charges to the card use it up (`cardbucket.charge`: an item
+  the credit covers is cleared at once, one it covers in part keeps the rest open with `paid`); undoing such a charge
+  gives it back. A payment with nothing to pay is a proposal of credit only ("nothing on the card to pay yet"). With
+  no credit-card account, or a card rule with no card, and nothing to pay ->
+  `Unknown("card payment, but no open card-funded rows dated up to 7 days after it")`. Undoing the reconciliation
+  puts the credit back as it was, and is refused when a charge has used it since.
 - The person's own choice (D-107): `assignable()` lists, for each money-out line that is unknown or has a proposal,
   the open bill and spending rows to offer (the proposal's own rows, then the card's rows, then the nearest dates;
   62 days back, 31 ahead, 40 at most). `apply(..., assign={txn_id: Assign(clear, reduce)})` clears the `clear` rows
@@ -731,6 +743,13 @@ Debts are `Account`s with a balance. Display helpers in `hbudget.core.payoff`:
 
 - `utilization(acct) -> int | None` (basis points of `balance / limit`), `monthly_interest(acct) -> Cents`
   (`round(balance * apr / 12)`, using the promo APR until `promo_ends`), totals for the table footer.
+
+Credit cards (`hbudget.core.credit`, D-116): `card(acct, bank, today=, stale_days=) -> CardCredit` gives a card's
+limit and where it came from (`bank`: kept from the linked account, `plaid_accounts.limit_kept`; `typed`), the
+bank's limit when it differs, available credit (the bank's own figure when sent, else limit less balance), what
+pending purchases and holds already took off, and the share used; `totals(cards)` adds them up, cards without a
+limit named and left out of the limits. `BankCredit` is what the linked account's balances said at the last sync
+(migration 0024). Loans, mortgages and retirement loans are out of scope.
 
 `payoff.simulate(debts: Sequence[Account], *, method: Literal["avalanche", "snowball"], extra: Extra = 0, once: Cents = 0, once_month: date | None = None, start: date, max_months: int = 600) -> PayoffResult`
 
@@ -1165,7 +1184,38 @@ are signed (ledger sign and bank sign respectively, as in section 3).
   seasonal: {"5-9": 80, "10-4": 60}     # optional month ranges -> amount (month_amounts in the core)
   cycle: [60, 70]            # optional repeating amounts by occurrence
   notes: ""
+  parts: [{name: Electric, amount: 60}, {name: Water, amount: 30}]   # optional breakdown (D-118)
 ```
+
+Card buckets (`hbudget.core.cardbucket`, D-119). "Charged to credit card" on an open bill or spending row splits
+it: `charge(budget, row_id, card, amount, on=, by=, item_id=)` adds a bucket item, an open one-off row (no series)
+with `card`, `due_date = order_date = on` and `charge = Charge(row_id, by, took)`, and takes `took = min(amount,
+row.amount)` off the row (overridden; at 0 the row is cleared with no bank line, shown "on card"). More than the
+row puts the real amount in the item. `uncharge` removes an open item and puts `took` back (reopening a row it had
+used up); an item a card payment cleared is undone with that reconciliation. Change, Remove and Undo refuse an
+item, and Undo refuses a row with open items. `buckets(budget, today)` lists per card the items charged by hand
+and, as automatic items, open card rows on autopay that are due; `is_item` says which rows those are. Every item
+is an open row, so the forecast counts it against checking (its order date is past) until a card payment clears
+it; it is never late, the pay periods leave it out of their bills and `transfers`, and the pages show it as the
+card's "To move to <card> now" box. Stored as `ledger_rows.charge_json` (migration 0027), in full backups as a
+row's `charge` ({from, by, took, auto}).
+
+Automatic items from the card (D-121): when a Plaid card account that keeps a debt's balance (D-105) brings in
+purchases, `from_purchases(budget, purchases, card, today=)` charges each new purchase (`AUTO_BACK_DAYS` 14 at most
+old) to the closest open row planned on that card (`row.card`), due within `AUTO_DAYS` (7) of it, not on autopay
+and not an item itself, whose amount is the purchase's or whose bill/ask rule names it. The item's id is
+`card-<txn id>` (a purchase is used once) and its `Charge.auto` is set, so the bucket lists it with the automatic
+items (`source: card`), and Undo takes it back like any charge. `stale(budget, today)` lists items waiting longer
+than a pay period: two income rows dated after the item (with none in the budget, older than `STALE_DAYS` 16); the
+`card_bucket_stale` alert names them. Each bill counts once: the planned Report counts an item under the line it
+was charged from (its row gave up the amount); the Check-up's budget for a line ignores items and rows a charge
+took part of; a card payment's bucket part never pays the debt down (items are not linked to a debt).
+
+A line's `parts` (`hbudget.core.parts`, D-118) split its amount into named pieces for planning: Holiday gifts 500 ->
+Dad 100, Mom 100, Wife 200. The amount stays the budget; `parts.left` is what no part has yet (below zero: over).
+Rows, payments and reconciling stay on the whole line. Stored as `series.parts_json` ([[name, cents], ...],
+migration 0026); the item JSON shows `parts` and `parts_left`, Bills rows `parts`, `parts_of`, `parts_assigned`,
+`parts_left`.
 
 In the file `schedule.start` is optional when the pattern is fully given by `day` (monthly), `days` (semimonthly),
 `month` + `day` (yearly) or `weekday` (weekly/biweekly: `monday` ... `sunday`). `billsystem.to_budget` then resolves
@@ -1231,7 +1281,8 @@ first one with sample data and checks nothing is lost. The app runs `migrate` at
 ### 14.2 Tables (0001_init.sql)
 
 ```
-users(id PK, username UNIQUE, password_hash, is_admin, created_at, disabled, password_changed_at)
+users(id PK, username UNIQUE, password_hash, is_admin, created_at, disabled, password_changed_at,
+      must_change_password)
 sessions(token_hash PK, user_id FK, csrf_token, created_at, last_seen, expires_at, user_agent)
 login_attempts(id PK, username, ip, at, ok)          -- rows older than 30 days are purged at start-up and daily
 login_backoff(kind CHECK IN (user, ip), key, reject_until, failures, PK(kind, key))   -- "reject until T" (D-036)
@@ -1353,7 +1404,8 @@ the database are validated against `^#[0-9a-f]{6}$` or a known `--f-*` token bef
 | POST `/wipe` `{confirm: household name}` | owner | delete all budget data of the household |
 | GET/POST/PUT/DELETE `/members` | owner | list members, create a new user for this household (adding an existing user: admin only), change a role, remove; an owner cannot remove the last owner |
 
-Server-wide routes under `/api/admin` (admin only): users (create, disable, reset password), households (create,
+Server-wide routes under `/api/admin` (admin only): users (create, disable, reset password; a password can be
+typed or `generate`d and is returned once, D-117), households (create,
 add self or another user as owner). Admin actions are audited.
 
 Request bodies: JSON bodies are limited to 1 MB (413 above), multipart bodies to the upload limit. Downloads set
@@ -1390,7 +1442,13 @@ next 8 weeks) are hidden behind "Show more".
   gives the expected origin. The CSRF origin check compares `Origin` (or `Referer`) with the configured allowed
   origins (`HBUDGET_PUBLIC_URL`, plus `http(s)://<allowed host>:<port>`), never with the request's own `Host`.
 - **Passwords:** `hashlib.scrypt(n=2**15, r=8, p=1, dklen=32)` with a 16-byte random salt, stored as
-  `scrypt$32768$8$1$<salt b64>$<hash b64>`; compared with `hmac.compare_digest`. Minimum 10 characters. At most 2
+  `scrypt$32768$8$1$<salt b64>$<hash b64>`; compared with `hmac.compare_digest`. Minimum 10 characters; a password
+  on the bundled common-password list (`schema/common-passwords.txt`, keys built by `scripts/common_passwords.py`)
+  or equal to the username is refused wherever one is set (D-117). A password someone else set (admin create or
+  reset of another user, an owner creating a member; typed or generated with `users.generate_password`, shown
+  once) is temporary: `must_change_password` makes `current_auth` raise `NeedPasswordChange` (pages redirect to
+  `/account`, the session API answers 403 `password_change_required`; `/account*` and `/logout` stay open) until
+  the user sets their own, which may not be the one given. Access tokens are unaffected. At most 2
   scrypt computations run at once (an `asyncio.Semaphore`, the work in a thread); a login waits at most about 2 s
   for a free slot and otherwise gets **503** ("busy, try again") without hashing. An unknown username is checked
   against a fixed dummy hash so timing does not reveal which usernames exist.
@@ -1574,6 +1632,7 @@ by at least one test in its mapped file (not only through another function). The
 | core/rules.py | tests/core/test_rules.py (classify, test, compile_safe) |
 | core/reconcile.py | tests/core/test_reconcile_prepare.py, test_reconcile_match.py, test_reconcile_apply.py |
 | core/payoff.py | tests/core/test_payoff.py |
+| core/credit.py | tests/core/test_credit.py |
 | core/flow.py | tests/core/test_flow.py |
 | core/checkup.py | tests/core/test_checkup.py |
 | core/cards.py | tests/core/test_cards.py |

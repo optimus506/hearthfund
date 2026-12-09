@@ -28,6 +28,7 @@ from hbudget.core.models import (
     CapRule,
     CardCategory,
     CardTxn,
+    Charge,
     Direction,
     ExpectedItem,
     FlowGroup,
@@ -37,6 +38,7 @@ from hbudget.core.models import (
     Kind,
     LedgerRow,
     Milestone,
+    Part,
     PayeeRule,
     PayoffSettings,
     ReconcileSettings,
@@ -103,6 +105,7 @@ __all__ = [
     'load_notes',
     'merge_duplicate_txns',
     'note_debt_balance',
+    'note_debt_limit',
     'note_debt_terms',
     'note_investment_balance',
     'purge_audit',
@@ -321,16 +324,16 @@ def _schedule(raw: str) -> Schedule:
 _TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     'series': (('id',), ('id', 'name', 'kind', 'amount', 'schedule_json', 'funded_by', 'status', 'card', 'debt', 'grp',
                          'month_amounts_json', 'cycle_amounts_json', 'active', 'notes', 'position',
-                         'generated_through', 'labels_json', 'no_schedule')),
+                         'generated_through', 'labels_json', 'no_schedule', 'parts_json')),
     'ledger_rows': (('id',), ('id', 'series_id', 'name', 'kind', 'amount', 'due_date', 'nominal_date', 'order_date',
                               'seq', 'state', 'status_override', 'amount_was', 'overridden', 'card', 'paid',
                               'paid_txn_ids_json', 'paid_at_change', 'cleared_txn_id', 'cleared_on', 'note',
-                              'labels_json')),
+                              'labels_json', 'charge_json')),
     'payee_rules': (('id',), ('id', 'position', 'name', 'kind', 'contains_json', 'regex', 'direction', 'min_amount',
                               'max_amount', 'targets_json', 'card', 'note')),
     'accounts': (('id',), ('id', 'position', 'name', 'kind', 'balance', 'apr_bp', 'payment', 'minimum', 'credit_limit',
                            'as_of', 'promo_ends', 'apr_after_bp', 'deferred_interest', 'is_mortgage',
-                           'include_in_payoff', 'notes', 'history_json')),
+                           'include_in_payoff', 'notes', 'history_json', 'moved_ahead')),
     'expected_items': (('id',), ('id', 'position', 'label', 'amount', 'direction', 'date', 'status')),
     'card_categories': (('name',), ('position', 'name', 'keywords_json', 'bank_categories_json', 'weekly_series_json',
                                     'has_own_rows', 'merchants_json')),
@@ -345,7 +348,7 @@ def _series_rec(s: Series, pos: int) -> dict[str, Any]:
             'month_amounts_json': _j([list(x) for x in s.month_amounts]),
             'cycle_amounts_json': _j(list(s.cycle_amounts)), 'active': int(s.active), 'notes': s.notes,
             'position': pos, 'generated_through': _iso(s.generated_through), 'labels_json': _j(list(s.labels)),
-            'no_schedule': int(s.no_schedule)}
+            'no_schedule': int(s.no_schedule), 'parts_json': _j([[p.name, p.amount] for p in s.parts])}
 
 
 def _row_rec(r: LedgerRow) -> dict[str, Any]:
@@ -356,7 +359,22 @@ def _row_rec(r: LedgerRow) -> dict[str, Any]:
             'amount_was': r.amount_was, 'overridden': int(r.overridden), 'card': r.card, 'paid': r.paid,
             'paid_txn_ids_json': _j(list(r.paid_txn_ids)), 'paid_at_change': r.paid_at_change,
             'cleared_txn_id': r.cleared_txn_id, 'cleared_on': _iso(r.cleared_on), 'note': r.note,
-            'labels_json': _j(list(r.labels))}
+            'labels_json': _j(list(r.labels)),
+            'charge_json': _j({'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
+                               **({'auto': True} if r.charge.auto else {})}) if r.charge
+            else None}
+
+
+def _charge(r: Any) -> Charge | None:
+    """A row's card charge (D-119); rows kept from before migration 0027 have none."""
+    try:
+        raw = r['charge_json']
+    except (KeyError, IndexError):
+        return None
+    if not raw:
+        return None
+    d: dict[str, Any] = json.loads(raw)
+    return Charge(str(d['from']), str(d.get('by') or ''), int(d.get('took') or 0), bool(d.get('auto')))
 
 
 row_rec = _row_rec      # a row as plain values (the reconciliation keeps them to undo it)
@@ -371,7 +389,7 @@ def row_from(r: Any) -> LedgerRow:     # a sqlite3.Row or a row_rec dict
         overridden=bool(r['overridden']), card=r['card'], paid=r['paid'],
         paid_txn_ids=tuple(str(x) for x in _loads(r['paid_txn_ids_json'])), paid_at_change=r['paid_at_change'],
         cleared_txn_id=r['cleared_txn_id'], cleared_on=_d(r['cleared_on']), note=r['note'],
-        labels=tuple(str(x) for x in _loads(r['labels_json'])))
+        labels=tuple(str(x) for x in _loads(r['labels_json'])), charge=_charge(r))
 
 
 def _rule_rec(r: PayeeRule, pos: int) -> dict[str, Any]:
@@ -386,7 +404,7 @@ def _account_rec(a: Account, pos: int) -> dict[str, Any]:
             'as_of': _iso(a.as_of), 'promo_ends': _iso(a.promo_ends), 'apr_after_bp': a.apr_after_bp,
             'deferred_interest': int(a.deferred_interest),
             'is_mortgage': int(a.is_mortgage), 'include_in_payoff': int(a.include_in_payoff), 'notes': a.notes,
-            'history_json': _j([[d.isoformat(), v] for d, v in a.history])}
+            'history_json': _j([[d.isoformat(), v] for d, v in a.history]), 'moved_ahead': a.moved_ahead}
 
 
 def _expected_rec(e: ExpectedItem, pos: int) -> dict[str, Any]:
@@ -534,7 +552,8 @@ def series_from(r: Any) -> Series:     # a sqlite3.Row or a series record dict
         month_amounts=tuple((int(m), int(a)) for m, a in _loads(r['month_amounts_json'])),
         cycle_amounts=tuple(int(x) for x in _loads(r['cycle_amounts_json'])), active=bool(r['active']),
         notes=r['notes'], generated_through=_d(r['generated_through']),
-        labels=tuple(str(x) for x in _loads(r['labels_json'])), no_schedule=bool(r['no_schedule']))
+        labels=tuple(str(x) for x in _loads(r['labels_json'])), no_schedule=bool(r['no_schedule']),
+        parts=tuple(Part(str(n), int(a)) for n, a in _loads(r['parts_json'])))
 
 
 def rule_from(r: Any) -> PayeeRule:
@@ -550,7 +569,8 @@ def account_from(r: Any) -> Account:
         payment=r['payment'], minimum=r['minimum'], limit=r['credit_limit'], as_of=_d(r['as_of']),
         promo_ends=_d(r['promo_ends']), apr_after_bp=r['apr_after_bp'], deferred_interest=bool(r['deferred_interest']),
         is_mortgage=bool(r['is_mortgage']), include_in_payoff=bool(r['include_in_payoff']), notes=r['notes'],
-        history=tuple((date.fromisoformat(d), int(v)) for d, v in _loads(r['history_json'])))
+        history=tuple((date.fromisoformat(d), int(v)) for d, v in _loads(r['history_json'])),
+        moved_ahead=r['moved_ahead'])
 
 
 def expected_from(r: Any) -> ExpectedItem:
@@ -981,6 +1001,16 @@ def note_debt_balance(conn: sqlite3.Connection, hid: int, account_id: str, on: d
     return True
 
 
+def note_debt_limit(conn: sqlite3.Connection, hid: int, account_id: str, limit: int, *, only_if_none: bool) -> bool:
+    """The credit limit the linked bank reports for a debt (D-116). `only_if_none`: only when the debt has no limit
+    yet (a typed one stays). One row, no audit entry, as with the balance. True when the limit was written."""
+    with transaction(conn, immediate=True):
+        cur = conn.execute("UPDATE accounts SET credit_limit = ? WHERE household_id = ? AND id = ? AND kind NOT IN "
+                           "('checking', 'savings', 'investment') AND (? = 0 OR credit_limit IS NULL)",
+                           (limit, hid, account_id, int(only_if_none)))
+    return cur.rowcount == 1
+
+
 def note_debt_terms(conn: sqlite3.Connection, hid: int, account_id: str, on: date, apr_bp: int | None,
                     minimum: int | None) -> None:
     """The rate and the minimum payment the bank reports for a debt (Plaid Liabilities, D-106); None leaves a
@@ -1000,11 +1030,15 @@ def debt_sources(conn: sqlite3.Connection, hid: int) -> dict[str, dict[str, Any]
     """Debt account id -> the linked bank that keeps its balance (institution, last sync, any problem), and what
     Plaid Liabilities last said about it when the owner turned that on (rate, minimum, next due date)."""
     rows = conn.execute(
-        'SELECT a.debt, i.institution, i.last_sync_at, i.last_error, a.liability_json FROM plaid_accounts a JOIN '
-        'plaid_items i ON i.household_id = a.household_id AND i.item_id = a.item_id WHERE a.household_id = ? AND '
-        'a.debt IS NOT NULL', (hid,))
+        'SELECT a.debt, i.institution, i.last_sync_at, i.last_error, a.liability_json, a.type, a.current, '
+        'a.credit_limit, a.available, a.balances_at, a.limit_kept FROM plaid_accounts a JOIN plaid_items i ON '
+        'i.household_id = a.household_id AND i.item_id = a.item_id WHERE a.household_id = ? AND a.debt IS NOT NULL',
+        (hid,))
+    # `credit`: what a credit account's balances said at the last sync (D-116); None for other accounts
     return {r[0]: {'institution': r[1], 'last_sync_at': r[2], 'problem': r[3] or None,
-                   'terms': json.loads(r[4]) if r[4] else None} for r in rows}
+                   'terms': json.loads(r[4]) if r[4] else None,
+                   'credit': {'current': r[6], 'limit': r[7], 'available': r[8], 'as_of': r[9],
+                              'limit_kept': bool(r[10])} if r[5] == 'credit' else None} for r in rows}
 
 
 def investment_sources(conn: sqlite3.Connection, hid: int) -> dict[str, dict[str, Any]]:

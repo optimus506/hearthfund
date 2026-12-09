@@ -237,6 +237,17 @@ def evaluate(budget: Budget, forecast: Forecast, *, today: date, recent: Applied
     for r in unscheduled(budget, today=today):
         out.append(Alert('unscheduled', Severity.WARN, '%s (%d/%d, %s) is due within %d days and not scheduled.'
                          % (r.name, r.due_date.month, r.due_date.day, fmt(r.amount), a.unscheduled_days), r.id))
+    from .cardbucket import stale as stale_items
+    waiting = stale_items(budget, today)
+    if waiting:
+        cards = {x.id: x.name for x in budget.accounts}
+        on = sorted({cards.get(r.card or '', r.card or '') for r in waiting})
+        out.append(Alert('card_bucket_stale', Severity.WARN, '%s waiting to move to %s since %s (%s). Was the card '
+                         'payment made? Reconcile it, or undo the charge.'
+                         % ('1 card charge has been' if len(waiting) == 1
+                            else '%d card charges have been' % len(waiting),
+                            ' and '.join(on), _d(waiting[0].order_date), fmt(sum(r.amount for r in waiting))),
+                         waiting[0].id, data=(('count', str(len(waiting))),)))
     late = today - timedelta(days=a.expected_grace_days)
     for e in budget.expected:
         if e.status == 'open' and e.date < late:

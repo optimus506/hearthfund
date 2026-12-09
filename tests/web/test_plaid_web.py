@@ -705,6 +705,74 @@ def test_a_linked_card_keeps_its_debts_balance(admin: Client, app: Any, fake: Fa
     assert next(a for a in s['items'][0]['accounts'] if a['account_id'] == 'cc')['debt'] is None
 
 
+def test_a_linked_card_brings_its_limit_and_available_credit(admin: Client, app: Any, fake: FakePlaid) -> None:
+    """D-116: the limit and the available credit come with every sync; a debt without a limit takes the bank's and
+    follows it, a typed limit stays until the household chooses the bank's; totals cover typed cards too."""
+    linked = admin.api('POST', '/accounts', {'name': 'Rewards card', 'kind': 'credit_card', 'balance': 90000,
+                                             'apr_bp': 1999, 'payment': 5000}).json()['id']
+    admin.api('POST', '/accounts', {'name': 'Store card', 'kind': 'credit_card', 'balance': 20000, 'apr_bp': 0,
+                                    'payment': 2500, 'limit': 50000})
+    nolimit = admin.api('POST', '/accounts', {'name': 'Gas card', 'kind': 'credit_card', 'balance': 7000,
+                                              'apr_bp': 0, 'payment': 2500}).json()['id']
+    admin.api('POST', '/accounts', {'name': 'Car loan', 'kind': 'loan', 'balance': 800000, 'apr_bp': 500,
+                                    'payment': 30000})
+    fake.accounts[1]['balances'] = {'current': 300.00, 'limit': 1000.00, 'available': 640.00}
+    s = link(admin)
+    cc = next(a for a in s['items'][0]['accounts'] if a['account_id'] == 'cc')
+    assert (cc['limit'], cc['available']) == (100000, 64000) and cc['balances_at']
+    chk = next(a for a in s['items'][0]['accounts'] if a['account_id'] == 'chk')
+    assert (chk['limit'], chk['available']) == (None, None)
+    admin.api('POST', '/plaid/accounts/cc/debt', {'debt': linked})
+
+    secret = admin.api('POST', '/tokens', {'name': 'Agent', 'scope': 'read'}).json()['secret']
+
+    def debts() -> dict[str, Any]:                          # get_debts, as an agent sees it
+        r = admin.get('/api/v1/debts', headers={'Authorization': 'Bearer ' + secret})
+        assert r.status_code == 200, r.text
+        return r.json()  # type: ignore[no-any-return]
+
+    def one(aid: str) -> dict[str, Any]:
+        return next(d for d in debts()['debts'] if d['id'] == aid)
+    d = one(linked)                                          # no limit before: the bank's, kept from now on
+    assert (d['balance'], d['limit'], d['limit_source'], d['bank_limit']) == (30000, 100000, 'bank', None)
+    assert d['limit_as_of'] == cc['balances_at'][:10]      # the day the balances were read
+    assert (d['available'], d['available_source'], d['held'], d['utilization_bp']) == (64000, 'bank', 6000, 3000)
+    assert one(nolimit)['limit'] is None and one(nolimit)['available'] is None
+    loan = next(d for d in debts()['debts'] if d['kind'] == 'loan')
+    assert (loan['available'], loan['limit_source']) == (None, None)
+    t = debts()['credit_totals']                             # bank 1000 + typed 500 = 1500; the gas card has none
+    assert (t['cards'], t['limit'], t['owed'], t['available']) == (3, 150000, 57000, 94000)
+    assert (t['utilization_bp'], t['no_limit'], len(t['typed'])) == (3333, [nolimit], 1)
+    # the bank raises the limit: a kept limit follows at the next sync
+    fake.accounts[1]['balances'] = {'current': 300.00, 'limit': 1500.00, 'available': None}
+    admin.api('POST', '/plaid/sync')
+    d = one(linked)
+    assert (d['limit'], d['limit_source'], d['available'], d['available_source']) == (150000, 'bank', 120000,
+                                                                                       'typed')
+    # a limit typed by hand is the household's: the next sync leaves it and offers the bank's
+    body = {k: d[k] for k in ('name', 'kind', 'balance', 'apr_bp', 'payment', 'minimum')}
+    assert admin.api('PUT', '/accounts/%s' % linked, {**body, 'limit': 120000}).status_code == 200
+    fake.accounts[1]['balances'] = {'current': 300.00, 'limit': 1600.00, 'available': 1300.00}
+    admin.api('POST', '/plaid/sync')
+    d = one(linked)
+    assert (d['limit'], d['limit_source'], d['bank_limit'], d['limit_as_of']) == (120000, 'typed', 160000, None)
+    # ... until the household chooses the bank's again
+    assert admin.api('PUT', '/accounts/%s/limit-source' % linked, {'source': 'bank'}).status_code == 200
+    assert (one(linked)['limit'], one(linked)['limit_source']) == (160000, 'bank')
+    assert admin.api('PUT', '/accounts/%s/limit-source' % linked, {'source': 'typed'}).status_code == 200
+    assert (one(linked)['limit'], one(linked)['limit_source']) == (160000, 'typed')
+    assert admin.api('PUT', '/accounts/%s/limit-source' % nolimit, {'source': 'bank'}).status_code == 400
+    assert admin.api('PUT', '/accounts/nope/limit-source', {'source': 'typed'}).status_code == 404
+    # an edit that leaves the limit alone keeps the bank's
+    admin.api('PUT', '/accounts/%s/limit-source' % linked, {'source': 'bank'})
+    assert admin.api('PUT', '/accounts/%s' % linked, {**body, 'limit': 160000, 'payment': 6000}).status_code == 200
+    assert one(linked)['limit_source'] == 'bank'
+    # linked to another debt: the link starts afresh, the old debt keeps its last limit as typed
+    admin.api('POST', '/plaid/accounts/cc/debt', {'debt': nolimit})
+    assert (one(linked)['limit'], one(linked)['limit_source']) == (160000, 'typed')
+    assert (one(nolimit)['limit'], one(nolimit)['limit_source']) == (160000, 'bank')
+
+
 def test_liabilities_are_off_unless_the_server_and_the_owner_turn_them_on(admin: Client, app: Any,
                                                                          fake: FakePlaid) -> None:
     """D-106: a paid Plaid product. Nothing asks for it until the server allows it and the owner turned it on for
@@ -865,3 +933,31 @@ def test_card_purchases_stored_twice_before_the_fix_are_folded(admin: Client, fa
     assert not fee[0].startswith('plaid:') and (fee[1], fee[2]) == ('Fees', 1)
     assert links == 2                                     # the file's upload and the Plaid upload
     assert len(card_rows(admin, tmp_path)) == len(before) + 1     # only the new book shop purchase is added
+
+
+def test_card_purchases_matching_a_planned_row_join_the_bucket(admin: Client, fake: FakePlaid) -> None:
+    """D-121: a linked card that keeps a debt's balance puts the purchases that match an open row planned on that
+    card in its bucket, as automatic items; others only go to the Card tab."""
+    did = admin.api('POST', '/accounts', {'name': 'Blue card', 'kind': 'credit_card', 'balance': 0, 'apr_bp': 1999,
+                                          'payment': 5000, 'as_of': TODAY.isoformat()}).json()['id']
+    day = (TODAY - timedelta(days=1)).isoformat()
+    stream = admin.api('POST', '/rows', {'name': 'Streaming', 'kind': 'bill', 'amount': 1599, 'due': day,
+                                         'card': did}).json()['id']
+    gym = admin.api('POST', '/rows', {'name': 'Widget club', 'kind': 'bill', 'amount': 4000, 'due': day}).json()['id']
+    link(admin)
+    admin.api('POST', '/plaid/accounts/cc/role', {'role': 'card'})
+    admin.api('POST', '/plaid/accounts/cc/debt', {'debt': did})
+    fake.pages = [{'added': [card_tx('s1', day, 15.99, 'STREAMING CO'),            # the planned row's amount
+                             card_tx('g1', day, 40.00, 'WIDGET CLUB'),             # its row is not on this card
+                             card_tx('o1', '2028-01-05', 15.99, 'STREAMING CO')]}]  # long ago: history only
+    assert admin.api('POST', '/plaid/sync', {}).json()['problems'] == []
+    b = admin.api('GET', '/card-buckets').json()['buckets']
+    assert [(x['card'], x['auto_total'], x['hand_total']) for x in b] == [(did, 1599, 0)]
+    (item,) = b[0]['automatic']
+    assert (item['from'], item['source'], item['by']) == (stream, 'card', '')
+    rows = {r['id']: r for r in admin.api('GET', '/ledger').json()['rows']}
+    assert rows[gym]['state'] == 'open' and rows.get(stream, {}).get('state') != 'open'   # used up
+    # a later sync does not charge the same purchase again
+    fake.pages = [{'next_cursor': 'c9'}]
+    admin.api('POST', '/plaid/sync', {})
+    assert admin.api('GET', '/card-buckets').json()['buckets'][0]['auto_total'] == 1599

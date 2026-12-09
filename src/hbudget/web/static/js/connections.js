@@ -92,7 +92,9 @@ function termsText(t) {
 function accountRow(a) {
   const label = a.name + (a.mask ? ' ··' + a.mask : '');
   const what = el('span', { class: 'what' }, el('b', { text: label }),
-    el('span', { class: 'small muted', text: [a.subtype || a.type, a.current != null ? 'balance ' + money(a.current) : '', ...termsText(a.terms)].filter(Boolean).join(' · ') }));
+    el('span', { class: 'small muted', text: [a.subtype || a.type, a.current != null ? 'balance ' + money(a.current) : '',
+      // a card's limit and available credit, when the bank sends them (D-116)
+      a.limit != null ? 'limit ' + money(a.limit) : '', a.available != null ? money(a.available) + ' available' : '', ...termsText(a.terms)].filter(Boolean).join(' · ') }));
   if (!can('owner')) return el('li', { class: 'item' }, what, el('span', { class: 'small', text: ROLE_TEXT[a.role] }));
   const sel = el('select', { 'aria-label': 'What ' + label + ' is for' },
     ...Object.entries(ROLE_TEXT).map(([v, t]) => el('option', { value: v, text: t, selected: v === a.role })));

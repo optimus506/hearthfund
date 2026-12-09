@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal, TypeVar
@@ -15,11 +15,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hbudget import __version__
 from hbudget.core import alerts as alerts_mod
-from hbudget.core import cards, checkup, debtcheck, flow, investments, ledger, models, payoff, rules, subscriptions
+from hbudget.core import (
+    cardbucket,
+    cards,
+    checkup,
+    debtcheck,
+    flow,
+    investments,
+    ledger,
+    models,
+    payoff,
+    rules,
+    subscriptions,
+)
+from hbudget.core import credit as cr
 from hbudget.core import forecast as fc
 from hbudget.core import goals as goals_mod
 from hbudget.core import labels as label_rules
 from hbudget.core import milestones as milestones_mod
+from hbudget.core import parts as part_rules
 from hbudget.core import recap as recap_mod
 from hbudget.core import suggest as suggest_mod
 from hbudget.core import trash as trash_mod
@@ -47,6 +61,7 @@ from hbudget.core.models import (
     WhatIf,
     slug,
 )
+from hbudget.db import plaid as pdb
 from hbudget.db import repo, users
 from hbudget.db.connection import transaction
 from hbudget.io import ImportProblem, billsystem, export, rulepack, tabular, workbook_import
@@ -98,7 +113,8 @@ def save(m: Member, budget: Budget, action: str, row_id: str | None = None) -> N
 UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Marked paid', 'row.status': 'Marked',
               'row.note': 'Note on', 'row.labels': 'Labels on', 'row.move': 'Moved', 'row.undo': 'Undid the change to',
               'series.edit': 'Changed', 'series.status': 'Status of', 'series.seasonal': 'Seasonal amounts for',
-              'series.details': 'Changed'}
+              'series.details': 'Changed', 'row.charge': 'Charged to a card:', 'row.uncharge': 'Took back the card '
+              'charge on', 'card.credit.clear': 'Counted the card credit as a debt payment'}
 
 
 def undo_label(action: str, b: Budget, row_id: str | None) -> str:
@@ -488,6 +504,14 @@ class RowLabelsBody(Body):
     labels: list[Annotated[str, Field(max_length=60)]] = Field(max_length=20)
 
 
+def _parts(values: Iterable[Any]) -> tuple[models.Part, ...]:
+    """A line's breakdown from [{name, amount}] (amount in cents; blank rows dropped), or a 400 saying what is wrong."""
+    try:
+        return part_rules.clean(v if isinstance(v, Mapping) else {'name': v} for v in values)
+    except (ValueError, AttributeError) as e:
+        raise ApiError(400, 'invalid', str(e)) from None
+
+
 def _labels(values: Iterable[str]) -> tuple[str, ...]:
     try:
         return label_rules.clean(values)
@@ -599,6 +623,62 @@ def rows_bulk(body: BulkBody, m: Contributor) -> dict[str, Any]:
         return b
     edit(m, 'rows.bulk.' + body.action, fn, undo=True)
     return {'ok': True, 'rows': len(ids)}
+
+
+# ---------------------------------------------------------------- card buckets (D-119)
+
+class ChargeBody(StaleBody):
+    card: Annotated[str, Field(min_length=1, max_length=40)]
+    amount: Annotated[int, Field(gt=0, le=MAX_CENTS)]
+
+
+@router.post('/rows/{row_id}/charge')
+def row_charge(row_id: str, body: ChargeBody, m: Contributor) -> dict[str, Any]:
+    """Charged to credit card: `amount` of this bill or spending row goes into the card's bucket (money still to
+    move from checking to the card); the rest stays on the row. The row must still have the amount the page showed
+    (expected_amount), so two people cannot charge the same money twice."""
+    item_id = new_id('charge', 'charge ' + row_id)
+
+    def fn(b: Budget) -> Budget:
+        check_stale(_row(b, row_id).amount, body.expected_amount)
+        try:
+            return cardbucket.charge(b, row_id, body.card, body.amount, on=m.today, by=m.auth.user.username,
+                                     item_id=item_id)
+        except ValueError as e:
+            raise ApiError(400, 'invalid', str(e)) from None
+    edit(m, 'row.charge', fn, row_id, undo=True)
+    return {'ok': True, 'id': item_id}
+
+
+@router.post('/rows/{item_id}/uncharge')
+def row_uncharge(item_id: str, m: Contributor) -> dict[str, Any]:
+    """Take back one card charge: it leaves the bucket and what it took goes back on its row."""
+    def fn(b: Budget) -> Budget:
+        _row(b, item_id)
+        try:
+            return cardbucket.uncharge(b, item_id)
+        except ValueError as e:
+            raise ApiError(400, 'invalid', str(e)) from None
+    edit(m, 'row.uncharge', fn, item_id, undo=True)
+    return {'ok': True}
+
+
+@router.post('/card-credit/{card}/clear')
+def card_credit_clear(card: str, m: Editor) -> dict[str, Any]:
+    """The money moved ahead to this card was really paying it down: it no longer covers later charges (D-120)."""
+    def fn(b: Budget) -> Budget:
+        try:
+            return cardbucket.clear_credit(b, card)
+        except ValueError as e:
+            raise ApiError(404, 'not_found', str(e)) from None
+    edit(m, 'card.credit.clear', fn, undo=True)
+    return {'ok': True}
+
+
+@router.get('/card-buckets')
+def card_buckets(m: Viewer) -> dict[str, Any]:
+    """Each card's bucket: what is already on the card and still has to move from checking (D-119)."""
+    return {'buckets': views.buckets(load(m), today=m.today)}
 
 
 @router.post('/rows/{row_id}/undo')
@@ -729,6 +809,11 @@ class ScheduleBody(Body):
     weekend: Literal['none', 'before', 'after'] = 'none'
 
 
+class PartBody(Body):
+    name: str = Field(default='', max_length=120)               # a blank row (no name, no amount) is dropped
+    amount: Money = 0
+
+
 class SeriesBody(Body):
     name: Name
     kind: Literal['income', 'bill', 'spending']
@@ -743,6 +828,8 @@ class SeriesBody(Body):
     notes: str | None = Field(default=None, max_length=1000)   # None keeps the item's notes
     labels: list[Annotated[str, Field(max_length=60)]] | None = Field(default=None, max_length=20)   # None keeps
     no_schedule: bool | None = None                             # None keeps
+    parts: list[PartBody] | None = Field(default=None, max_length=60)   # the breakdown (D-118); None keeps
+    parts_left: int | None = None                               # read-only (GET /series shows it): ignored
 
 
 def _check_debt(b: Budget, debt: str | None) -> None:
@@ -771,7 +858,8 @@ def series_add(body: SeriesBody, m: Editor) -> dict[str, Any]:
     sid = new_id('series', body.name)
     s = Series(sid, body.name, Kind(body.kind), body.amount, _schedule(body.schedule), funded_by=body.funded_by,
                status=Status(body.status), card=body.card, debt=body.debt, group=body.group, active=body.active,
-               notes=body.notes or '', labels=_labels(body.labels or ()), no_schedule=bool(body.no_schedule))
+               notes=body.notes or '', labels=_labels(body.labels or ()), no_schedule=bool(body.no_schedule),
+               parts=_parts(p.model_dump() for p in body.parts or ()))
 
     def fn(b: Budget) -> Budget:
         if body.funded_by and body.funded_by not in b.series_by_id():
@@ -803,7 +891,8 @@ def series_edit(series_id: str, body: SeriesBody, m: Editor) -> dict[str, Any]:
                       funded_by=body.funded_by, status=Status(body.status), card=body.card, debt=debt,
                       group=body.group, active=body.active, notes=old.notes if body.notes is None else body.notes,
                       labels=old.labels if body.labels is None else labels,
-                      no_schedule=old.no_schedule if body.no_schedule is None else body.no_schedule)
+                      no_schedule=old.no_schedule if body.no_schedule is None else body.no_schedule,
+                      parts=old.parts if body.parts is None else _parts(p.model_dump() for p in body.parts))
         b = replace(b, series=tuple(new if s.id == series_id else s for s in b.series))
         if (new.amount, new.schedule, new.active) == (old.amount, old.schedule, old.active):
             # only the name, card, status, group, notes or "paid from" changed: keep the rows' amounts (#24)
@@ -1035,15 +1124,37 @@ def accounts_list(m: Viewer) -> dict[str, Any]:
         if s.debt and s.active:
             paid_by.setdefault(s.debt, []).append(s.name)
     until = debtcheck.snoozed_until(b)
+    per, tot = credit_view(b, kept, m.today)
     return {'accounts': [{**views.account(a, payoff.estimate(a, b, hist, today=m.today)),
                           # who keeps the balance: a linked bank account, or the household (typed)
                           'source': 'bank' if a.id in kept else 'typed', 'bank': kept.get(a.id),
-                          'paid_by': paid_by.get(a.id, [])} for a in b.accounts],
+                          'paid_by': paid_by.get(a.id, []), 'credit': per.get(a.id)} for a in b.accounts],
+            'credit_totals': tot,
             # the reminder to update typed balances (D-105): how old is too old, who is due, and any "later"
             'reminder': {'days': b.settings.alerts.debt_update_days,
                          'stale': [a.id for a in debtcheck.stale(b.accounts, m.today,
                                                                  b.settings.alerts.debt_update_days)],
                          'snoozed_until': views.iso(until) if until and until > m.today else None}}
+
+
+def _bank_credit(src: dict[str, Any] | None) -> cr.BankCredit | None:
+    c = (src or {}).get('credit')
+    if not c:
+        return None
+    return cr.BankCredit(c['current'], c['limit'], c['available'],
+                             datetime.fromisoformat(c['as_of']).date() if c['as_of'] else None, c['limit_kept'])
+
+
+def credit_view(b: Budget, kept: dict[str, dict[str, Any]], today: date) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Each card's limit, available credit and use, by debt id, and the totals for all cards (D-116). `kept` is
+    repo.debt_sources: what the linked accounts' balances said at the last sync."""
+    days = b.settings.alerts.debt_update_days
+    cards_ = []
+    for a in b.accounts:
+        bank = _bank_credit(kept.get(a.id))
+        if a.kind not in payoff.NOT_DEBTS and cr.in_scope(a, bank):
+            cards_.append(cr.card(a, bank, today=today, stale_days=days))
+    return {c.id: views.credit_card(c) for c in cards_}, views.credit_totals(cr.totals(cards_))
 
 
 class BalanceItem(Body):
@@ -1126,16 +1237,46 @@ def account_add(body: AccountBody, m: Editor) -> dict[str, Any]:
 def account_edit(account_id: str, body: AccountBody, m: Editor) -> dict[str, Any]:
     acct = _account(account_id, body, m.today)
 
+    typed_limit: list[bool] = []
+
     def fn(b: Budget) -> Budget:
         old = next((a for a in b.accounts if a.id == account_id), None)
         need(old is not None and old.kind is not AccountKind.INVESTMENT)    # those have their own page and API
         assert old is not None
+        typed_limit[:] = [acct.limit != old.limit]
         # a change to the name, the rate or the payment is not a look at the statement: the balance keeps its
         # date unless the balance changed or a date was sent (D-105: the reminder goes by that date)
         keep = body.as_of is None and body.balance == old.balance
         new = payoff.record(old, replace(acct, as_of=old.as_of) if keep else acct)
         return replace(b, accounts=tuple(new if a.id == account_id else a for a in b.accounts))
     edit(m, 'account.edit', fn, account_id)
+    if typed_limit and typed_limit[0]:          # a limit typed by hand is the household's from now on (D-116)
+        pdb.keep_limit(m.conn, m.hid, account_id, False)
+    return {'ok': True}
+
+
+class LimitSourceBody(Body):
+    source: Literal['bank', 'typed']
+
+
+@router.put('/accounts/{account_id}/limit-source')
+def account_limit_source(account_id: str, body: LimitSourceBody, m: Editor) -> dict[str, Any]:
+    """Where a debt's credit limit comes from (D-116). `bank`: the limit the linked account sent at the last sync,
+    and every sync after it keeps it up to date; `typed`: the limit stays as it is and is the household's to change.
+    """
+    if not any(a.id == account_id and a.kind not in payoff.NOT_DEBTS for a in load(m).accounts):
+        raise ApiError(404, 'not_found', 'No debt with that id.')
+    bank = (repo.debt_sources(m.conn, m.hid).get(account_id) or {}).get('credit')
+    if body.source == 'bank':
+        if not bank or bank['limit'] is None:
+            raise ApiError(400, 'invalid', 'No linked bank account has sent a credit limit for this debt.')
+        with transaction(m.conn, immediate=True):
+            repo.note_debt_limit(m.conn, m.hid, account_id, bank['limit'], only_if_none=False)
+            pdb.keep_limit(m.conn, m.hid, account_id, True)
+    else:
+        pdb.keep_limit(m.conn, m.hid, account_id, False)
+    repo.audit(m.conn, household_id=m.hid, user_id=m.user_id, action='account.limit_source', row_id=account_id,
+               detail={'source': body.source})
     return {'ok': True}
 
 
@@ -2150,6 +2291,7 @@ class MemberAdd(Body):
     username: Annotated[str, Field(min_length=1, max_length=64)]
     role: Literal['owner', 'editor', 'contributor', 'viewer']
     password: Annotated[str, Field(max_length=256)] | None = None
+    generate: bool = False           # a new user with a generated password, returned once (D-117)
 
 
 class MemberRole(Body):
@@ -2172,15 +2314,19 @@ def member_add(body: MemberAdd, request: Request, m: Owner) -> dict[str, Any]:
         raise ApiError(403, 'admin_only', 'Only the admin can add someone who already has an account. Give a '
                                           'password to create a new user for this household.')
     u = users.get_user_by_name(m.conn, body.username)
-    if body.password:
+    made = users.generate_password() if body.generate else None
+    password = made or body.password
+    if password:
         if u is not None:
             raise ApiError(409, 'taken', 'That username is taken. Leave the password empty to add the existing user.'
                            if admin else 'That username is taken. Choose another one.')
         try:
-            uid = users.create_user(m.conn, body.username, body.password)
+            # someone else chose it: the new user picks their own at the first sign-in (D-117)
+            uid = users.create_user(m.conn, body.username, password, must_change=True)
         except ValueError as e:
             raise ApiError(400, 'invalid', str(e)) from None
-        repo.audit(m.conn, household_id=None, user_id=m.user_id, action='user.create', row_id=str(uid))
+        repo.audit(m.conn, household_id=None, user_id=m.user_id, action='user.create', row_id=str(uid),
+                   detail={'generated': body.generate})
     else:
         if u is None:
             raise ApiError(404, 'not_found', 'No user with that name. Give a password to create one.')
@@ -2188,7 +2334,7 @@ def member_add(body: MemberAdd, request: Request, m: Owner) -> dict[str, Any]:
     repo.add_member(m.conn, m.hid, uid, body.role)
     repo.audit(m.conn, household_id=m.hid, user_id=m.user_id, action='member.add', row_id=str(uid),
                detail={'role': body.role})
-    return {'user_id': uid}
+    return {'user_id': uid, 'password': made}
 
 
 @router.put('/members/{user_id}')

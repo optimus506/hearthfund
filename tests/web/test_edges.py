@@ -7,7 +7,7 @@ from datetime import date
 from test_reconcile_flow import FIX, import_synthetic, upload
 
 from hbudget.web.app import create_app
-from webhelpers import PASSWORD, Client, csrf_from, login, make_settings, page_csrf
+from webhelpers import PASSWORD, Client, csrf_from, login, make_settings, own_password, page_csrf
 
 
 def test_chunked_body_over_the_limit_is_413(admin):
@@ -101,6 +101,7 @@ def test_preview_tokens_belong_to_one_session_and_household(admin, app, tmp_path
     other = admin.api('POST', '/members', {'username': 'owner2', 'role': 'owner', 'password': 'a long password'})
     assert other.status_code == 200
     o2 = login(app, 'owner2', 'a long password')
+    own_password(o2, 'a long password')               # a password the owner chose is temporary (D-117)
     o2.hid, o2.csrf = admin.hid, page_csrf(o2, '/h/%d/bills' % admin.hid)
     r = o2.api('POST', '/import/workbook/commit', {'token': p['token'], 'mapping': p['guess']})
     assert r.status_code == 400 and r.json()['error'] == 'expired'

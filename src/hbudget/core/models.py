@@ -12,8 +12,8 @@ from .money import Cents
 
 __all__ = [
     'Account', 'AccountKind', 'AlertSettings', 'BankTxn', 'Budget', 'Cadence', 'CapRule', 'CardCategory', 'CardTxn',
-    'Cents', 'Direction', 'ExpectedItem', 'FlowGroup', 'Goal', 'Horizon', 'IncomeAlert', 'Kind', 'LedgerRow',
-    'Milestone', 'PayeeRule', 'PayoffSettings',
+    'Cents', 'Charge', 'Direction', 'ExpectedItem', 'FlowGroup', 'Goal', 'Horizon', 'IncomeAlert', 'Kind', 'LedgerRow',
+    'Milestone', 'Part', 'PayeeRule', 'PayoffSettings',
     'ReconcileSettings', 'RowState', 'RuleKind', 'Schedule', 'Series', 'Settings', 'Severity', 'Status', 'Weekend',
     'WhatIf', 'needs_scheduling', 'row_key', 'row_status', 'slug',
 ]
@@ -100,6 +100,14 @@ class Schedule:
 
 
 @dataclass(frozen=True, slots=True)
+class Part:
+    """One piece of a line's breakdown, e.g. Holiday gifts -> Mom 100 (D-118). Planning only: rows and payments
+    stay on the whole line."""
+    name: str
+    amount: Cents                    # >= 0
+
+
+@dataclass(frozen=True, slots=True)
 class Series:
     id: str
     name: str
@@ -118,6 +126,18 @@ class Series:
     generated_through: date | None = None   # watermark
     labels: tuple[str, ...] = ()     # short free-text chips its rows show (D-104)
     no_schedule: bool = False        # nothing to schedule (e.g. an allowance): no "not scheduled" alert
+    parts: tuple[Part, ...] = ()     # an optional breakdown of `amount`, which stays the budget (D-118)
+
+
+@dataclass(frozen=True, slots=True)
+class Charge:
+    """What makes a row a card-bucket item (D-119): money charged to a credit card from another row, waiting for a
+    transfer from checking to that card. `took` is what came off that row (less than the item's amount when more
+    was charged than the row had), so Undo puts back exactly that."""
+    from_row: str                    # the row it was charged from
+    by: str = ''                     # who charged it
+    took: Cents = 0
+    auto: bool = False               # a purchase the linked card showed, matched to the row by itself (D-121)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +164,7 @@ class LedgerRow:
     cleared_on: date | None = None
     note: str = ''
     labels: tuple[str, ...] = ()     # this row's own chips, shown after its item's
+    charge: Charge | None = None     # a card-bucket item: charged to `card` from another row (D-119)
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +298,7 @@ class Account:
     include_in_payoff: bool = True
     notes: str = ''
     history: tuple[tuple[date, Cents], ...] = ()   # past balances (as of, balance), oldest first (payoff.record)
+    moved_ahead: Cents = 0           # a card's credit (D-120): paid to it before anything was charged; charges use it
 
 
 @dataclass(frozen=True, slots=True)

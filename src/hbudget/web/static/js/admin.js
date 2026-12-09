@@ -7,13 +7,18 @@ const A = (method, path, body) => apiCode(method, '/api/admin' + path, body, { a
 async function load() {
   const { users, households, audit } = await A('GET', '/overview');
   $('users').replaceChildren(table(['User', 'Admin', 'Status', ''], users.map((u) => el('tr', {},
-    el('td', { text: u.username }), el('td', { text: u.is_admin ? 'yes' : '' }), el('td', { text: (u.disabled ? 'disabled' : 'active') + (u.two_factor ? ' · 2FA' : '') }),
+    el('td', { text: u.username }), el('td', { text: u.is_admin ? 'yes' : '' }), el('td', { text: (u.disabled ? 'disabled' : 'active') + (u.two_factor ? ' · 2FA' : '') + (u.must_change ? ' · temporary password' : '') }),
     el('td', { class: 'actions' }, el('div', { class: 'row-actions' },
       el('button', { class: 'btn', type: 'button', text: u.disabled ? 'Enable' : 'Disable', onclick: () => A('POST', '/users/' + u.id + '/disabled', { disabled: !u.disabled }).then(load, (e) => say(msg, e.message, 'err')) }),
       el('button', { class: 'btn', type: 'button', text: 'Reset password', onclick: async () => {
-        const p = prompt('New password for ' + u.username + ' (at least 10 characters)');
-        if (!p) return;
-        try { await A('POST', '/users/' + u.id + '/password', { password: p }); say(msg, 'Password reset; their sessions were signed out. Access tokens they made still work: if the account may have been misused, revoke them under More > API access in each household.', 'ok'); } catch (e) { say(msg, e.message, 'err'); }
+        const p = prompt('New password for ' + u.username + ' (at least 10 characters; leave empty to generate one)');
+        if (p === null) return;
+        try {
+          const r = await A('POST', '/users/' + u.id + '/password', p ? { password: p } : { generate: true });
+          showMade(u.username, r.password);
+          say(msg, 'Password reset; their sessions were signed out. Access tokens they made still work: if the account may have been misused, revoke them under More > API access in each household.', 'ok');
+          await load();
+        } catch (e) { say(msg, e.message, 'err'); }
       } }),
       u.two_factor ? el('button', { class: 'btn', type: 'button', text: 'Reset 2FA', onclick: (ev) => {
         if (arm(ev.currentTarget, 'Turn off 2FA for ' + u.username + '?')) A('POST', '/users/' + u.id + '/2fa/reset', {}).then(() => { say(msg, 'Two-factor sign-in is off for ' + u.username + '; their sessions were signed out.', 'ok'); return load(); }, (e) => say(msg, e.message, 'err'));
@@ -25,10 +30,27 @@ async function load() {
     el('td', { class: 'num', text: a.at.replace('T', ' ').slice(0, 16) }), el('td', { text: a.user || '—' }),
     el('td', { text: a.action + (a.row ? ' · ' + a.row : '') }), el('td', {}, a.imported ? el('span', { class: 'chip', text: 'restored' }) : null)))));
 }
+// a generated password (D-117), shown once: only its hash is kept
+function showMade(username, password) {
+  const box = $('made');
+  box.hidden = !password;
+  if (!password) { box.replaceChildren(); return; }
+  const code = el('code', { id: 'madePass', text: password });
+  box.replaceChildren(el('div', { class: 'verdict' },
+    el('b', { text: 'Temporary password for ' + username + ': ' }), code,
+    el('span', { text: 'It is shown only now. Hand it over in person or by a private channel; they choose their own at the first sign-in.' }),
+    el('span', { class: 'row-actions' },
+      el('button', { class: 'btn', type: 'button', text: 'Copy', onclick: async (ev) => {
+        try { await navigator.clipboard.writeText(password); say(ev.currentTarget, 'Copied.', 'ok'); } catch (err) { say(ev.currentTarget, 'Select it and copy it by hand.', 'err'); }
+      } }),
+      el('button', { class: 'btn', type: 'button', text: 'Done', onclick: () => showMade(null, null) }))));
+}
 $('userForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    await busy(submitter(e), () => A('POST', '/users', { username: $('uName').value.trim(), password: $('uPass').value, is_admin: $('uAdmin').checked }));
+    const name = $('uName').value.trim(), pass = $('uPass').value;
+    const r = await busy(submitter(e), () => A('POST', '/users', { username: name, is_admin: $('uAdmin').checked, ...(pass ? { password: pass } : { generate: true }) }));
+    showMade(name, r.password);
     $('uName').value = ''; $('uPass').value = ''; say(e.target, 'User created.', 'ok'); await load();
   } catch (err) { say(e.target, err.message, 'err'); }
 });

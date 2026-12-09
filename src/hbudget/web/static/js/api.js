@@ -245,5 +245,13 @@ export function labelChips(r, cards) {
   if (r.card && r.kind !== 'income') out.push(el('span', { class: 'chip label card', text: 'on ' + ((cards || {})[r.card] || r.card), title: 'Paid with this card: the money is in the move to the card, not a second charge' }));
   return out;
 }
+// a line's breakdown (D-118) in one line: "Mom $100.00 · Dad $100.00 · $100.00 not assigned"; '' when it has none
+export function partsText(x) {
+  if (!x.parts || !x.parts.length) return '';
+  const bits = x.parts.map((p) => p.name + ' ' + money(p.amount));
+  if (x.parts_left > 0) bits.push(money(x.parts_left) + ' not assigned');
+  if (x.parts_left < 0) bits.push('over by ' + money(-x.parts_left));
+  return bits.join(' · ');
+}
 // "blue card, paid early" -> ['blue card', 'paid early']
 export const labelList = (text) => text.split(',').map((t) => t.trim()).filter(Boolean);

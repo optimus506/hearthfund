@@ -5,20 +5,23 @@ Times are UTC. Functions take `now` so tests can control the clock; the web laye
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 
 from .connection import transaction
 
 __all__ = [
     'ABSOLUTE_SESSION', 'IP_FAILURES', 'IP_LOCK', 'MIN_PASSWORD', 'USER_FAILURES', 'WINDOW', 'Session', 'SetupDone',
     'User', 'check_password', 'create_first_admin', 'create_session', 'create_user', 'delete_session',
-    'delete_user_sessions', 'get_session', 'get_user', 'get_user_by_name', 'hash_password', 'list_users', 'purge',
-    'record_attempt', 'set_admin', 'set_disabled', 'set_password', 'too_many_attempts', 'user_count', 'verify_login',
+    'delete_user_sessions', 'generate_password', 'get_session', 'get_user', 'get_user_by_name', 'hash_password',
+    'is_common_password', 'list_users', 'purge', 'record_attempt', 'set_admin', 'set_disabled', 'set_password',
+    'too_many_attempts', 'user_count', 'verify_login',
 ]
 
 MIN_PASSWORD = 10
@@ -47,6 +50,7 @@ class User:
     created_at: str
     password_changed_at: str | None
     two_factor: bool = False      # two-factor sign-in is on (hbudget.db.twofactor)
+    must_change: bool = False     # the password is temporary: an admin set or generated it (D-117)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,9 +96,46 @@ def check_password(password: str, stored: str) -> bool:
 DUMMY_HASH = hash_password('not a real password', salt=b'household-budget')
 
 
-def _check_new_password(password: str) -> None:
+@functools.cache
+def _common_keys() -> frozenset[str]:
+    text = resources.files('hbudget').joinpath('schema/common-passwords.txt').read_text(encoding='utf-8')
+    return frozenset(line for line in text.splitlines() if line and not line.startswith('#'))
+
+
+def _common_key(password: str) -> str:
+    """As scripts/common_passwords.py stores it: the first 8 bytes of the SHA-256 of the lowercased password, as 14
+    letters a-z (base 26, least significant first)."""
+    n = int.from_bytes(hashlib.sha256(password.lower().encode('utf-8')).digest()[:8], 'big')
+    out = []
+    for _ in range(14):
+        n, r = divmod(n, 26)
+        out.append(chr(97 + r))
+    return ''.join(out)
+
+
+def is_common_password(password: str) -> bool:
+    """On the bundled list of common passwords (D-117; lowercase compared, no network call)."""
+    return _common_key(password) in _common_keys()
+
+
+# no look-alike letters or digits (l/1, o/0), so a password read off a screen is typed right the first time
+_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'
+
+
+def generate_password() -> str:
+    """A one-time password for an admin to hand over (D-117): four groups of five, about 100 bits."""
+    return '-'.join(''.join(secrets.choice(_ALPHABET) for _ in range(5)) for _ in range(4))
+
+
+def _check_new_password(password: str, username: str = '') -> None:
+    """NIST SP 800-63B: a minimum length, no composition rules, refused when common or the username."""
     if len(password) < MIN_PASSWORD:
         raise ValueError('The password must have at least %d characters.' % MIN_PASSWORD)
+    if username and password.strip().lower() == username.strip().lower():
+        raise ValueError('The password must not be the username.')
+    if is_common_password(password):
+        raise ValueError('That password is on a list of common passwords. Choose another one; a few unrelated '
+                         'words make a long password that is easy to remember.')
 
 
 # ---------------------------------------------------------------- users
@@ -102,7 +143,7 @@ def _user(row: sqlite3.Row | None) -> User | None:
     if row is None:
         return None
     return User(row['id'], row['username'], bool(row['is_admin']), bool(row['disabled']), row['created_at'],
-                row['password_changed_at'], row['totp_enabled_at'] is not None)
+                row['password_changed_at'], row['totp_enabled_at'] is not None, bool(row['must_change_password']))
 
 
 def user_count(conn: sqlite3.Connection) -> int:
@@ -110,22 +151,24 @@ def user_count(conn: sqlite3.Connection) -> int:
 
 
 def create_user(conn: sqlite3.Connection, username: str, password: str, *, is_admin: bool = False,
-                now: datetime | None = None) -> int:
-    """A new user. ValueError for a short password or a username that is taken (case-insensitive)."""
+                must_change: bool = False, now: datetime | None = None) -> int:
+    """A new user. ValueError for a password that is short, common or the username, or a username that is taken
+    (case-insensitive). `must_change`: the password is temporary (D-117)."""
     name = username.strip()
     if not name or len(name) > 64 or any(c.isspace() for c in name):
         raise ValueError('A username is 1 to 64 characters without spaces.')
-    _check_new_password(password)
-    return _insert_user(conn, name, hash_password(password), is_admin=is_admin, now=now)
+    _check_new_password(password, name)
+    return _insert_user(conn, name, hash_password(password), is_admin=is_admin, must_change=must_change, now=now)
 
 
 def _insert_user(conn: sqlite3.Connection, name: str, password_hash: str, *, is_admin: bool,
-                 now: datetime | None) -> int:
+                 must_change: bool = False, now: datetime | None) -> int:
     at = _iso(_now(now))
     try:
         with transaction(conn):
-            cur = conn.execute('INSERT INTO users (username, password_hash, is_admin, created_at, password_changed_at)'
-                               ' VALUES (?, ?, ?, ?, ?)', (name, password_hash, int(is_admin), at, at))
+            cur = conn.execute('INSERT INTO users (username, password_hash, is_admin, created_at, password_changed_at,'
+                               ' must_change_password) VALUES (?, ?, ?, ?, ?, ?)',
+                               (name, password_hash, int(is_admin), at, at, int(must_change)))
     except sqlite3.IntegrityError:
         raise ValueError('That username is taken.') from None
     assert cur.lastrowid is not None
@@ -141,7 +184,7 @@ def create_first_admin(conn: sqlite3.Connection, username: str, password: str, h
     name = username.strip()
     if not name or len(name) > 64 or any(c.isspace() for c in name):
         raise ValueError('A username is 1 to 64 characters without spaces.')
-    _check_new_password(password)
+    _check_new_password(password, name)
     password_hash = hash_password(password)       # the slow part, before the write lock is taken
     with transaction(conn, immediate=True):
         if user_count(conn):
@@ -165,12 +208,16 @@ def list_users(conn: sqlite3.Connection) -> list[User]:
 
 
 def set_password(conn: sqlite3.Connection, user_id: int, password: str, *, keep_token: str | None = None,
-                 now: datetime | None = None) -> None:
-    """New password; every session of the user is deleted except `keep_token` (a self-service change)."""
-    _check_new_password(password)
+                 must_change: bool = False, now: datetime | None = None) -> None:
+    """New password; every session of the user is deleted except `keep_token` (a self-service change).
+    `must_change`: the password is temporary, set by an admin (D-117); a user's own choice clears that."""
+    row = conn.execute('SELECT username FROM users WHERE id = ?', (user_id,)).fetchone()
+    if row is None:
+        raise KeyError(user_id)
+    _check_new_password(password, row['username'])
     with transaction(conn):
-        cur = conn.execute('UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?',
-                           (hash_password(password), _iso(_now(now)), user_id))
+        cur = conn.execute('UPDATE users SET password_hash = ?, password_changed_at = ?, must_change_password = ? '
+                           'WHERE id = ?', (hash_password(password), _iso(_now(now)), int(must_change), user_id))
         if cur.rowcount != 1:
             raise KeyError(user_id)
         delete_user_sessions(conn, user_id, except_token=keep_token)

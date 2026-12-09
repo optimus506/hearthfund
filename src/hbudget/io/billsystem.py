@@ -20,6 +20,7 @@ from yaml.events import AliasEvent
 
 from hbudget.core import labels as label_rules
 from hbudget.core import money
+from hbudget.core import parts as part_rules
 from hbudget.core.dates import clamp_day
 from hbudget.core.models import (
     Account,
@@ -32,6 +33,7 @@ from hbudget.core.models import (
     CardCategory,
     CardTxn,
     Cents,
+    Charge,
     Direction,
     ExpectedItem,
     FlowGroup,
@@ -41,6 +43,7 @@ from hbudget.core.models import (
     Kind,
     LedgerRow,
     Milestone,
+    Part,
     PayeeRule,
     PayoffSettings,
     ReconcileSettings,
@@ -397,7 +400,16 @@ def _series(s: Mapping[str, Any], kind: Kind, as_of: date, warnings: list[str],
         group=s.get('group'), month_amounts=tuple(sorted(month_amounts.items())),
         cycle_amounts=tuple(_cents(x) for x in s.get('cycle') or ()), active=bool(s.get('active', True)),
         notes=s.get('notes') or '', generated_through=watermarks.get(s['id']),
-        labels=_labels(s.get('labels'), s['name']), no_schedule=bool(s.get('no_schedule', False)))
+        labels=_labels(s.get('labels'), s['name']), no_schedule=bool(s.get('no_schedule', False)),
+        parts=_parts(s.get('parts'), s['name']))
+
+
+def _parts(raw: Any, name: str) -> tuple[Part, ...]:
+    """A line's breakdown (D-118): [{name, amount}], amounts in dollars like every amount in the file."""
+    try:
+        return part_rules.clean({'name': p.get('name'), 'amount': _cents(p.get('amount', 0))} for p in raw or ())
+    except ValueError as e:
+        raise ImportProblem('%s: %s' % (name, e)) from None
 
 
 def _opt_cents(v: object) -> Cents | None:
@@ -412,7 +424,8 @@ def _account(a: Mapping[str, Any]) -> Account:
         apr_after_bp=None if a.get('apr_after') is None else _bp(a['apr_after']),
         deferred_interest=bool(a.get('deferred_interest', False)), is_mortgage=bool(a.get('is_mortgage', False)),
         include_in_payoff=bool(a.get('include_in_payoff', True)), notes=a.get('notes') or '',
-        history=tuple(sorted((date.fromisoformat(str(d)), _cents(v)) for d, v in a.get('history') or ())))
+        history=tuple(sorted((date.fromisoformat(str(d)), _cents(v)) for d, v in a.get('history') or ())),
+        moved_ahead=_cents(a.get('moved_ahead', 0)))
 
 
 def _rule(r: Mapping[str, Any]) -> PayeeRule:
@@ -530,7 +543,13 @@ def _ledger_row(r: Mapping[str, Any]) -> LedgerRow:
         amount_was=_opt_cents(r.get('amount_was')), overridden=bool(r.get('overridden', False)), card=r.get('card'),
         paid=_cents(r.get('paid', 0)), paid_txn_ids=tuple(r.get('paid_txns') or ()),
         paid_at_change=_cents(r.get('paid_at_change', 0)), cleared_txn_id=r.get('cleared_txn'),
-        cleared_on=_d(r.get('cleared_on')), note=r.get('note') or '', labels=_labels(r.get('labels'), r['name']))
+        cleared_on=_d(r.get('cleared_on')), note=r.get('note') or '', labels=_labels(r.get('labels'), r['name']),
+        charge=_row_charge(r.get('charge')))
+
+
+def _row_charge(c: Mapping[str, Any] | None) -> Charge | None:
+    """A card-bucket item's charge (D-119): the row it came from, who charged it and what it took off that row."""
+    return Charge(str(c['from']), str(c.get('by') or ''), _cents(c.get('took', 0)), bool(c.get('auto'))) if c else None
 
 
 def _expected(e: Mapping[str, Any]) -> ExpectedItem:
@@ -712,6 +731,8 @@ def _series_doc(s: Series) -> dict[str, object]:
         out['labels'] = list(s.labels)
     if s.no_schedule:
         out['no_schedule'] = True
+    if s.parts:
+        out['parts'] = [{'name': p.name, 'amount': _m(p.amount)} for p in s.parts]
     return out
 
 
@@ -736,6 +757,8 @@ def _account_doc(a: Account) -> dict[str, object]:
         out['deferred_interest'] = True
     if a.is_mortgage:
         out['is_mortgage'] = True
+    if a.moved_ahead:
+        out['moved_ahead'] = _m(a.moved_ahead)
     if not a.include_in_payoff:
         out['include_in_payoff'] = False
     if a.notes:
@@ -788,6 +811,8 @@ def _row_doc(r: LedgerRow) -> dict[str, object]:
         'card': r.card, 'paid': _m(r.paid), 'paid_txns': list(r.paid_txn_ids), 'paid_at_change': _m(r.paid_at_change),
         'cleared_txn': r.cleared_txn_id, 'cleared_on': r.cleared_on.isoformat() if r.cleared_on else None,
         'note': r.note, **({'labels': list(r.labels)} if r.labels else {}),
+        **({'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': _m(r.charge.took),
+                                **({'auto': True} if r.charge.auto else {})}} if r.charge else {}),
     }
 
 

@@ -18,10 +18,29 @@ async function load() {
 }
 $('addForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const body = { username: $('mUser').value.trim(), role: $('mRole').value, password: $('mPass').value || null };
-  try { await busy(submitter(e), () => apiCode('POST', '/members', body)); $('mUser').value = ''; $('mPass').value = ''; say(e.target, 'Added.', 'ok'); await load(); }
-  catch (err) { say(e.target, err.message, 'err'); }
+  const gen = $('mGen').checked;
+  const body = { username: $('mUser').value.trim(), role: $('mRole').value, password: gen ? null : $('mPass').value || null, generate: gen };
+  try {
+    const r = await busy(submitter(e), () => apiCode('POST', '/members', body));
+    showMade(body.username, r.password);
+    $('mUser').value = ''; $('mPass').value = ''; $('mGen').checked = false; $('mPass').disabled = false; say(e.target, 'Added.', 'ok'); await load();
+  } catch (err) { say(e.target, err.message, 'err'); }
 });
+$('mGen').addEventListener('change', () => { $('mPass').disabled = $('mGen').checked; if ($('mGen').checked) $('mPass').value = ''; });
+// a generated password (D-117), shown once: only its hash is kept
+function showMade(username, password) {
+  const box = $('mMade');
+  box.hidden = !password;
+  if (!password) { box.replaceChildren(); return; }
+  box.replaceChildren(el('div', { class: 'verdict' },
+    el('b', { text: 'Temporary password for ' + username + ': ' }), el('code', { id: 'mMadePass', text: password }),
+    el('span', { text: 'It is shown only now. Hand it over in person or by a private channel; they choose their own at the first sign-in.' }),
+    el('span', { class: 'row-actions' },
+      el('button', { class: 'btn', type: 'button', text: 'Copy', onclick: async (ev) => {
+        try { await navigator.clipboard.writeText(password); say(ev.currentTarget, 'Copied.', 'ok'); } catch (err) { say(ev.currentTarget, 'Select it and copy it by hand.', 'err'); }
+      } }),
+      el('button', { class: 'btn', type: 'button', text: 'Done', onclick: () => showMade(null, null) }))));
+}
 async function audit() {
   const { entries } = await api('GET', '/audit');
   $('auditList').replaceChildren(entries.length ? table(['When', 'Who', 'What', ''], entries.map((a) => el('tr', {},

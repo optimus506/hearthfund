@@ -96,6 +96,10 @@ class Tool:
                                 'idempotentHint': self.idempotent, 'openWorldHint': False}}
 
 
+PARTS = {'type': 'array', 'maxItems': 30, 'description': 'A breakdown of the amount (D-118); amounts in cents',
+         'items': {'type': 'object', 'required': ['name'], 'additionalProperties': False,
+                   'properties': {'name': {'type': 'string', 'maxLength': 40},
+                                  'amount': {'type': 'integer', 'minimum': 0}}}}
 LABELS = {'type': 'array', 'maxItems': 5, 'items': {'type': 'string', 'maxLength': 24}}
 
 TOOLS = [
@@ -115,7 +119,8 @@ TOOLS = [
          'to one an hour per bank. Needs a write token.', 'editor', {'refresh': {'type': 'boolean'}}, (),
          lambda c, refresh=False: v1.op_sync_bank(c, refresh), idempotent=False),
     Tool('get_paydays', 'Until payday', 'Money left before the next payday, the bills due before it, and the pay '
-         'periods after it (money in, money out, balance before the next pay).', 'viewer', {}, (),
+         'periods after it (money in, money out, balance before the next pay). `card_buckets`: what is already on '
+         'each card and still to move (get_card_bucket); those items are not listed as bills.', 'viewer', {}, (),
          lambda c: v1.op_paydays(c)),
     Tool('list_upcoming_bills', 'Upcoming bills', 'Open bills, income and spending rows due in the next `days` days '
          '(late ones included), with their status (autopay, manual = scheduled, none) and the balance after each. '
@@ -139,7 +144,13 @@ TOOLS = [
          'credit used, and any promo: its end date, the APR after it, and whether the deferred interest is charged '
          'if a balance is left when it ends. `estimated_balance` (null when unknown) is the typed balance plus '
          'interest less the reconciled payments of the recurring items linked to the debt since `as_of`: a '
-         'current figure between hand updates, labelled as an estimate.', 'viewer', {}, (),
+         'current figure between hand updates, labelled as an estimate. Credit cards also carry `limit`, '
+         '`available` (`available_source` bank: the bank\'s own figure; typed: limit less balance), '
+         '`utilization_bp`, `limit_source` (bank: kept from the linked account at each sync, `limit_as_of` its '
+         'date; typed: entered by hand), `bank_limit` (the bank\'s limit when it differs from a typed one) and '
+         '`held` (pending purchases and holds already taken off the bank\'s available credit); null for loans. '
+         '`credit_totals`: limit, owed, available and utilization over all cards; `no_limit` lists the cards '
+         'left out of the limit for having none.', 'viewer', {}, (),
          lambda c: v1.op_debts(c)),
     Tool('get_investments', 'Investments', 'Investment and retirement accounts: each balance with its date, where it '
          'comes from (`bank`: a linked account keeps it; `typed`: entered by hand, `stale` when older than '
@@ -176,7 +187,8 @@ TOOLS = [
     Tool('card_transfer_plan', 'Card transfer', 'How much to move from checking to a credit card: its open '
          'card-funded rows (bills and spending paid with the card) due through `through` (default: the day before '
          'the next payday), late ones included, and their total. get_paydays has the same per pay period as '
-         'card_transfers. Card ids are in get_debts and list_series.', 'viewer',
+         'card_transfers. `bucket` is what is already on the card (get_card_bucket); its items are in the total '
+         'too. Card ids are in get_debts and list_series.', 'viewer',
          {'card_id': ID, 'through': DATE}, ('card_id',),
          lambda c, card_id, through=None: v1.op_card_transfer_plan(c, card_id, through)),
     Tool('list_recurring_charges', 'Subscriptions', 'Subscriptions and other recurring charges found in the bank '
@@ -310,6 +322,32 @@ TOOLS = [
          'happen), and undo_row_change opens it again. `expected_amount` as for change_row_amount. Needs a write '
          'token.', 'editor', {'row_id': ID, 'expected_amount': {**CENTS, 'minimum': 0}}, ('row_id', 'expected_amount'),
          lambda c, row_id, expected_amount: v1.op_mark_row_done(c, row_id, expected_amount)),
+    Tool('charge_row_to_card', 'Charged to credit card', 'Mark that a bill or spending row (or part of it) was put '
+         'on a credit card (D-119): `amount` in cents (default: all of the row) goes into that card\'s bucket, money '
+         'still to move from checking to the card, and counts against checking until a card payment clears it. '
+         'The rest stays open on the row; a row charged in full shows as on card. More than the row puts the real '
+         'amount in the bucket. `card` is a credit card id (get_debts, list_series). `expected_amount` as for '
+         'change_row_amount, so the same money is not charged twice. Returns the bucket item id. Needs a write '
+         'token.', 'contributor',
+         {'row_id': ID, 'card': {'type': 'string', 'maxLength': 40}, 'expected_amount': {**CENTS, 'minimum': 0},
+          'amount': {**CENTS, 'minimum': 1}}, ('row_id', 'card', 'expected_amount'),
+         lambda c, row_id, card, expected_amount, amount=None: v1.op_charge_row(c, row_id, card, expected_amount,
+                                                                                amount), idempotent=False),
+    Tool('undo_card_charge', 'Take back a card charge', 'Undo one charge_row_to_card: the bucket item (its id from '
+         'get_card_bucket) leaves the bucket and its amount goes back on the row it came from. Needs a write token.',
+         'contributor', {'item_id': ID}, ('item_id',), lambda c, item_id: v1.op_uncharge_row(c, item_id),
+         idempotent=False),
+    Tool('get_card_bucket', 'Card buckets', 'Per credit card, what is already on the card and still has to move '
+         'from checking to it (D-119): items charged by hand (charge_row_to_card: who and when) and card bills on '
+         'autopay that are due (automatic), with totals. The forecast counts all of it against checking until a '
+         'card payment clears it. `credit` is money already moved to the card that no charge has used yet (D-120): '
+         'a card payment pays the bucket first and the rest becomes credit; the next charges use it up. `card` '
+         'limits it to one card.', 'viewer',
+         {'card': {'type': 'string', 'maxLength': 40}}, (), lambda c, card=None: v1.op_card_buckets(c, card)),
+    Tool('clear_card_credit', 'Count card credit as a debt payment', 'The credit on a card (get_card_bucket) was '
+         'really paying the card down: set it to nothing, so later charges count against checking again '
+         '(D-120). Needs a write token.', 'editor', {'card': {'type': 'string', 'maxLength': 40}}, ('card',),
+         lambda c, card: v1.op_clear_card_credit(c, card), idempotent=True),
     Tool('undo_row_change', 'Undo a row change', 'Undo a row\'s Remove or Already paid (it is open again) or Change '
          '(back to the earlier amount). Needs a write token.', 'editor', {'row_id': ID}, ('row_id',),
          lambda c, row_id: v1.op_undo_row(c, row_id), idempotent=False),
@@ -395,20 +433,22 @@ TOOLS = [
           'status': {'type': 'string', 'enum': ['autopay', 'manual', 'none']},
           'card': {'type': 'string', 'maxLength': 40}, 'debt': {'type': 'string', 'maxLength': 40},
           'funded_by': {'type': 'string', 'maxLength': 120}, 'group': {'type': 'string', 'maxLength': 40},
-          'notes': {'type': 'string', 'maxLength': 1000}},
+          'notes': {'type': 'string', 'maxLength': 1000}, 'parts': PARTS},
          ('name', 'kind', 'amount', 'cadence', 'start'),
          lambda c, **f: v1.op_add_series(c, v1.series_body(f)), idempotent=False),
     Tool('set_series_details', 'Change a recurring item', 'Change a recurring item\'s card (a credit card id from '
          'list_series, or null), the debt it pays down (`debt`, an id from get_debts, or null), status, group, '
          'notes, `labels` (short chips every row of it shows, e.g. ["blue card"]) or `no_schedule` (true: nothing '
-         'is scheduled for it, so its rows stay out of the "not scheduled" alert). Its rows keep their amounts; '
+         'is scheduled for it, so its rows stay out of the "not scheduled" alert) or `parts` (its breakdown, e.g. '
+         'Holiday gifts: [{"name": "Mom", "amount": 10000}]; the amount stays the budget and list_series shows '
+         '`parts_left`; [] clears it). Its rows keep their amounts; '
          'open rows from today on take the new card. Needs a write token.',
          'editor',
          {'series_id': ID, 'card': {'type': ['string', 'null'], 'maxLength': 40},
           'debt': {'type': ['string', 'null'], 'maxLength': 40},
           'status': {'type': 'string', 'enum': ['autopay', 'manual', 'none']},
           'group': {'type': ['string', 'null'], 'maxLength': 40}, 'notes': {'type': 'string', 'maxLength': 1000},
-          'labels': LABELS, 'no_schedule': {'type': 'boolean'}},
+          'labels': LABELS, 'no_schedule': {'type': 'boolean'}, 'parts': PARTS},
          ('series_id',), lambda c, series_id, **f: v1.op_series_details(c, series_id, f)),
     # payee rules, like the Rules page
     Tool('list_rules', 'Payee rules', 'The rules that sort bank lines when reconciling, in the order they are tried '

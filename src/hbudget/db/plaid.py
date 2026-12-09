@@ -83,6 +83,10 @@ class Account:
     tracking: bool = False
     debt: str | None = None          # the debt whose balance this one keeps (migration 0020)
     liability: dict[str, Any] | None = None   # apr_bp, minimum, next_due, statement_balance (migration 0021)
+    credit_limit: int | None = None  # credit accounts: the bank's limit and available credit (migration 0024)
+    available: int | None = None
+    balances_at: str | None = None   # when the balances were read (UTC, ISO)
+    limit_kept: bool = False         # the debt it keeps takes its credit limit from the bank (D-116)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,20 +224,25 @@ def accounts(conn: sqlite3.Connection, hid: int) -> list[Account]:
                         (hid,))
     return [Account(r['account_id'], r['item_id'], r['name'], r['mask'], r['type'], r['subtype'], r['role'],
                     r['current'], r['tracks'], bool(r['tracking']), r['debt'],
-                    json.loads(r['liability_json']) if r['liability_json'] else None) for r in rows]
+                    json.loads(r['liability_json']) if r['liability_json'] else None, r['credit_limit'],
+                    r['available'], r['balances_at'], bool(r['limit_kept'])) for r in rows]
 
 
 def upsert_accounts(conn: sqlite3.Connection, hid: int, item_id: str,
-                    found: Iterable[tuple[str, str, str, str, str, int | None]], roles: dict[str, str]) -> None:
-    """(account_id, name, mask, type, subtype, current). A new account takes its role from `roles`; a known one
-    keeps the role the household chose."""
+                    found: Iterable[tuple[str, str, str, str, str, int | None, int | None, int | None]],
+                    roles: dict[str, str], now: datetime | None = None) -> None:
+    """(account_id, name, mask, type, subtype, current, credit limit, available). A new account takes its role from
+    `roles`; a known one keeps the role the household chose. The balances are noted as read `now`."""
+    at = _now(now)
     with transaction(conn):
-        for account_id, name, mask, typ, subtype, current in found:
+        for account_id, name, mask, typ, subtype, current, limit, available in found:
             conn.execute('INSERT INTO plaid_accounts (household_id, account_id, item_id, name, mask, type, subtype, '
-                         'role, current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (household_id, account_id) '
-                         'DO UPDATE SET name = excluded.name, mask = excluded.mask, current = excluded.current',
+                         'role, current, credit_limit, available, balances_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '
+                         '?, ?) ON CONFLICT (household_id, account_id) DO UPDATE SET name = excluded.name, '
+                         'mask = excluded.mask, current = excluded.current, credit_limit = excluded.credit_limit, '
+                         'available = excluded.available, balances_at = excluded.balances_at',
                          (hid, account_id, item_id, name, mask, typ, subtype, roles.get(account_id, 'ignore'),
-                          current))
+                          current, limit, available, at))
 
 
 def set_role(conn: sqlite3.Connection, hid: int, account_id: str, role: str) -> bool:
@@ -276,9 +285,17 @@ def set_debt(conn: sqlite3.Connection, hid: int, account_id: str, debt: str | No
     """The debt whose balance each sync takes from this account (None: none). A debt has one keeper at most."""
     with transaction(conn):
         if debt is not None:
-            conn.execute('UPDATE plaid_accounts SET debt = NULL WHERE household_id = ? AND debt = ?', (hid, debt))
-        conn.execute('UPDATE plaid_accounts SET debt = ? WHERE household_id = ? AND account_id = ?',
+            conn.execute('UPDATE plaid_accounts SET debt = NULL, limit_kept = 0 WHERE household_id = ? AND debt = ?',
+                         (hid, debt))
+        conn.execute('UPDATE plaid_accounts SET debt = ?, limit_kept = 0 WHERE household_id = ? AND account_id = ?',
                      (debt, hid, account_id))
+
+
+def keep_limit(conn: sqlite3.Connection, hid: int, debt: str, on: bool) -> None:
+    """Whether the account that keeps this debt's balance also keeps its credit limit (D-116)."""
+    with transaction(conn):
+        conn.execute('UPDATE plaid_accounts SET limit_kept = ? WHERE household_id = ? AND debt = ?',
+                     (int(on), hid, debt))
 
 
 def set_tracking(conn: sqlite3.Connection, hid: int, account_id: str, on: bool, tracks: str | None = None) -> None:

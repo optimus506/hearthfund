@@ -104,6 +104,8 @@ class PlaidAccount:
     type: str                        # depository, credit, loan, investment, other
     subtype: str
     current: Cents | None            # Plaid's current balance (for credit: what is owed)
+    limit: Cents | None = None       # credit accounts: the credit limit, when the bank sends it (D-116)
+    available: Cents | None = None   # credit accounts: credit still available, as the bank counts it (D-116)
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,10 +162,17 @@ def parse_txn(raw: Mapping[str, Any]) -> PlaidTxn | None:
 
 
 def parse_account(raw: Mapping[str, Any]) -> PlaidAccount:
-    cur = (raw.get('balances') or {}).get('current')
+    """One account of /accounts/get. For a credit account also the limit and the available credit (D-116): part of
+    the `balances` every sync already gets, no paid product. Either may be missing (null), and is then None."""
+    bal = raw.get('balances') or {}
+    cur = bal.get('current')
+    typ = str(raw.get('type') or '')
+    credit = typ == 'credit'
     return PlaidAccount(account_id=str(raw['account_id']), name=str(raw.get('name') or '')[:80],
-                        mask=str(raw.get('mask') or '')[:8], type=str(raw.get('type') or ''),
-                        subtype=str(raw.get('subtype') or ''), current=None if cur is None else cents(cur))
+                        mask=str(raw.get('mask') or '')[:8], type=typ,
+                        subtype=str(raw.get('subtype') or ''), current=None if cur is None else cents(cur),
+                        limit=_opt_cents(bal.get('limit')) if credit else None,
+                        available=_opt_cents(bal.get('available')) if credit else None)
 
 
 def _bp(v: Any) -> int | None:

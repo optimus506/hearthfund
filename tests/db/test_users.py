@@ -182,3 +182,36 @@ def test_first_admin_race(db_file: Path, conn: sqlite3.Connection) -> None:
     for t in threads:
         t.join()
     assert sorted(results) == ['done', 'done', 'done', 'ok'] and users.user_count(conn) == 1
+
+
+def test_common_passwords_and_the_username_are_refused(conn: sqlite3.Connection) -> None:
+    """D-117 (NIST SP 800-63B): a list of common passwords, compared lowercased; the username itself."""
+    assert users.is_common_password('basketball') and users.is_common_password('QWERTYUIOP')
+    assert not users.is_common_password('correct horse battery')
+    with pytest.raises(ValueError, match='common passwords'):
+        users.create_user(conn, 'sam', 'Password12')
+    with pytest.raises(ValueError, match='not be the username'):
+        users.create_user(conn, 'samantha.j', 'SAMANTHA.J ')
+    uid = users.create_user(conn, 'sam', 'correct horse battery')
+    with pytest.raises(ValueError, match='common passwords'):
+        users.set_password(conn, uid, '1234567890')
+    with pytest.raises(KeyError):
+        users.set_password(conn, 999, 'correct horse battery')
+
+
+def test_generated_passwords_are_long_random_and_accepted(conn: sqlite3.Connection) -> None:
+    made = {users.generate_password() for _ in range(50)}
+    assert len(made) == 50
+    for p in made:
+        assert len(p) == 23 and p.count('-') == 3 and not set(p) & set('lo01')
+    uid = users.create_user(conn, 'sam', made.pop(), must_change=True)
+    assert users.get_user(conn, uid).must_change                              # type: ignore[union-attr]
+
+
+def test_a_temporary_password_until_the_user_chooses_one(conn: sqlite3.Connection) -> None:
+    uid = users.create_user(conn, 'sam', 'correct horse battery')
+    assert users.get_user(conn, uid).must_change is False                     # type: ignore[union-attr]
+    users.set_password(conn, uid, 'an admin chose this one', must_change=True)
+    assert users.get_user(conn, uid).must_change is True                      # type: ignore[union-attr]
+    users.set_password(conn, uid, 'my very own password')
+    assert users.get_user(conn, uid).must_change is False                     # type: ignore[union-attr]

@@ -296,11 +296,17 @@ def _open(budget: Budget, row_id: str, action: str) -> LedgerRow:
     return r
 
 
+def _not_a_charge(r: LedgerRow, action: str) -> LedgerRow:
+    if r.charge is not None:
+        raise ValueError('cannot %s a card charge: undo the charge instead (D-119)' % action)
+    return r
+
+
 def change_amount(budget: Budget, row_id: str, new_amount: Cents) -> Budget:
     """Set an open row's amount. `new_amount` is a magnitude; the sign comes from the row's kind."""
     if new_amount < 0:
         raise ValueError('amount must be >= 0')
-    r = _open(budget, row_id, 'change')
+    r = _not_a_charge(_open(budget, row_id, 'change'), 'change')
     now = _sign(r.kind, new_amount)
     if r.amount_was is None:
         r = replace(r, amount_was=r.amount, paid_at_change=r.paid)
@@ -309,7 +315,7 @@ def change_amount(budget: Budget, row_id: str, new_amount: Cents) -> Budget:
 
 def remove_row(budget: Budget, row_id: str) -> Budget:
     """The user says this row will not be paid: it stays in the budget as removed, so it can be undone."""
-    return _put(budget, replace(_open(budget, row_id, 'remove'), state=RowState.REMOVED))
+    return _put(budget, replace(_not_a_charge(_open(budget, row_id, 'remove'), 'remove'), state=RowState.REMOVED))
 
 
 def mark_done(budget: Budget, row_id: str, on: date) -> Budget:
@@ -322,6 +328,8 @@ def undo_change(budget: Budget, row_id: str) -> Budget:
     """Undo Remove or Already paid (back to open), or Change (back to the earlier amount, minus partial payments made
     since). A row cleared against a bank posting is not undone here; undo the reconciliation instead."""
     r = _find(budget, row_id)
+    if any(x.charge is not None and x.charge.from_row == row_id and x.state is RowState.OPEN for x in budget.rows):
+        raise ValueError('part of this row is charged to a card: undo those charges first (D-119)')
     if r.state is RowState.REMOVED:
         return _put(budget, replace(r, state=RowState.OPEN))
     if r.state is RowState.CLEARED and r.cleared_txn_id is None:

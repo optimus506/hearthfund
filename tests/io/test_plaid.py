@@ -139,6 +139,20 @@ def test_parse_account_keeps_what_the_app_needs() -> None:
     assert len(a.name) == 80
     bare = pl.parse_account({'account_id': 7, 'balances': None})
     assert (bare.account_id, bare.name, bare.mask, bare.current) == ('7', '', '', None)
+    assert (a.limit, a.available) == (None, None)
+
+
+def test_parse_account_reads_a_cards_limit_and_available_credit() -> None:
+    """D-116: part of the balances every sync gets; only for credit accounts, and either may be missing."""
+    card = pl.parse_account({'account_id': 'cc', 'type': 'credit', 'subtype': 'credit card',
+                             'balances': {'current': 300.25, 'limit': 2500, 'available': 2135.75}})
+    assert (card.current, card.limit, card.available) == (30025, 250000, 213575)
+    none_sent = pl.parse_account({'account_id': 'cc', 'type': 'credit',
+                                  'balances': {'current': 1, 'limit': None, 'available': 'n/a'}})
+    assert (none_sent.limit, none_sent.available) == (None, None)
+    checking = pl.parse_account({'account_id': 'chk', 'type': 'depository',
+                                 'balances': {'current': 10, 'limit': 500, 'available': 9}})
+    assert (checking.limit, checking.available) == (None, None)     # an overdraft line is not a card
 
 
 def test_liabilities_are_parsed_without_account_numbers_or_addresses() -> None:

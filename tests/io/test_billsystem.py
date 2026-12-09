@@ -211,6 +211,12 @@ def test_full_backup_round_trip(fmt: str) -> None:
         Goal('g-trip', 'Trip', 'savings', target=250000), Goal('g-free', 'Debt-free', 'debt_free', start_debt=900000)),
         celebrate=False,
         milestones=(Milestone('goal:g-trip', 'goal_reached', 'Goal reached: Trip', date(2029, 1, 2)),)))
+    from hbudget.core.models import Part
+    b = replace(b, series=(replace(b.series[0], parts=(Part('First', 1250), Part('Second', 0))), *b.series[1:]))
+    from hbudget.core.models import Charge
+    rows = list(b.rows)                                   # a card-bucket item (D-119) survives the round trip
+    rows[7] = replace(rows[7], card='rewards', charge=Charge(rows[8].id, 'sam', 1234))
+    b = replace(b, rows=tuple(rows))
     debt = next(a for a in b.accounts if a.kind.value != 'checking')
     b = replace(b, accounts=tuple(replace(a, history=((date(2028, 12, 1), 250050), (date(2029, 1, 1), 240000)))
                                   if a is debt else a for a in b.accounts))

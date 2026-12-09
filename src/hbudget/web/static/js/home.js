@@ -35,7 +35,22 @@ function renderPay() {
     ? [(bills.length === 1 ? '1 bill' : bills.length + ' bills') + ' (' + money(bills.reduce((a, r) => a + r.amount, 0)) + ') due before payday. ',
       el('a', { href: '/h/' + page.hid + '/bills', text: 'See them on Bills' })]
     : ['Nothing else is due before payday.']);
-  box.replaceChildren(head, owed || '', moves(p, 'before payday'), count);
+  box.replaceChildren(head, owed || '', buckets(), moves(p, 'coming up before payday'), count);
+}
+
+// each card's bucket (D-119): already on the card, still to move from checking; changed on Bills
+function buckets() {
+  const bs = data.buckets || [];
+  if (!bs.length) return '';
+  return el('ul', { class: 'list plain' }, ...bs.map((b) => b.total ? el('li', { class: 'item' },
+    el('span', { class: 'what' }, el('b', { text: 'To move to ' + b.card_name + ' now' }),
+      el('span', { class: 'small muted', text: [...b.automatic, ...b.by_hand].map((x) => x.name).join(', ') + ' · already on the card' +
+        (b.auto_total && b.hand_total ? ' (automatic ' + money(b.auto_total) + ', by hand ' + money(b.hand_total) + ')' : '') +
+        (b.credit ? ' · ' + money(b.credit) + ' already moved' : '') })),
+    el('b', { class: 'num', text: money(b.total) })) : el('li', { class: 'item' },
+    el('span', { class: 'what' }, el('b', { text: 'Already moved to ' + b.card_name }),
+      el('span', { class: 'small muted', text: 'the next charges to it use this up' })),
+    el('b', { class: 'num', text: money(b.credit) }))));
 }
 
 // card-funded rows in the period, per card: what to move from checking to that card (#31)

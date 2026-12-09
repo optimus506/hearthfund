@@ -461,3 +461,17 @@ pre.codes { font: 600 1.05rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas,
 .toast[hidden] { display: none; }
 .toast .btn { background: transparent; color: inherit; border-color: currentColor; }
 .toast .btn.link { border: 0; font-size: 1.2rem; padding: 0 .25rem; }
+/* a line's breakdown (D-118) */
+.parts { display: grid; gap: .35rem; }
+.part-row { display: flex; gap: .4rem; align-items: center; } .part-row .part-name { flex: 1 1 12rem; } .part-row .part-amount { flex: 0 1 8rem; }
+.parts-foot { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-top: .35rem; }
+#sPartsSum.good { color: var(--good); } #sPartsSum.bad { color: var(--bad); font-weight: 600; }
+.parts-line { color: var(--ink-2); }
+#sNotes { min-height: 4.5rem; }    /* the item form: a short note box, it can still be dragged taller */
+/* card buckets (D-119) */
+.group.bucket { border-left: 3px solid var(--accent); }
+.form.charge { margin-top: .4rem; padding-top: .4rem; border-top: 1px dashed var(--line); }
+.bill.editrow > .form.charge { grid-column: 2 / -1; grid-template-columns: repeat(auto-fit, minmax(160px, 220px)); align-items: end; }
+.bill .form.charge > p { grid-column: 1 / -1; margin: 0; }
+.bill.oncard .name, .bill.oncard .amt { text-decoration: none; opacity: .8; }
+.group.bucket > p { margin: 0; padding: 6px 16px 8px; }

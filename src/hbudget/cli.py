@@ -138,7 +138,10 @@ def cmd_create_admin(a: argparse.Namespace) -> int:
         u = users.get_user_by_name(conn, a.username)
         if u is None:
             raise SystemExit('No user %r.' % a.username)
-        users.set_password(conn, u.id, password)
+        try:
+            users.set_password(conn, u.id, password)
+        except ValueError as e:                 # short, common or the username (D-117)
+            raise SystemExit(str(e)) from None
         repo.audit(conn, household_id=None, user_id=u.id, action='password.reset.cli')
         print('Password reset; that user\'s sessions were signed out.')
         return 0

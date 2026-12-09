@@ -27,7 +27,8 @@ def overview(conn: Conn, auth: Admin) -> dict[str, Any]:
         hh.append({'id': h.id, 'name': h.name, 'members': len(members),
                    'is_member': any(x.user_id == auth.user.id for x in members)})
     return {'users': [{'id': u.id, 'username': u.username, 'is_admin': u.is_admin, 'disabled': u.disabled,
-                       'created_at': u.created_at, 'two_factor': u.two_factor} for u in users.list_users(conn)],
+                       'created_at': u.created_at, 'two_factor': u.two_factor,
+                       'must_change': u.must_change} for u in users.list_users(conn)],
             'households': hh,
             'audit': [{'at': a['at'], 'user': a['username'], 'action': a['action'], 'row': a['row'],
                        'imported': a['imported']} for a in repo.list_audit(conn, None, limit=100)]}
@@ -83,20 +84,34 @@ def system(request: Request, conn: Conn, auth: Admin) -> dict[str, Any]:
 
 class NewUser(Body):
     username: Annotated[str, Field(min_length=1, max_length=64)]
-    password: Annotated[str, Field(max_length=256)]
+    password: Annotated[str, Field(max_length=256)] | None = None
+    generate: bool = False
     is_admin: bool = False
+
+
+def _new_password(password: str | None, generate: bool) -> tuple[str, str | None]:
+    """The password to set, and the generated one to show once (D-117): `generate`, or a typed password."""
+    if generate:
+        made = users.generate_password()
+        return made, made
+    if not password:
+        raise ApiError(400, 'invalid', 'Type a password or generate one.')
+    return password, None
 
 
 @router.post('/users')
 def create_user(body: NewUser, request: Request, conn: Conn, auth: Admin) -> dict[str, Any]:
+    """A new user with a temporary password (D-117): they choose their own at the first sign-in. `generate`: the
+    server makes one and returns it once as `password` (only its hash is stored)."""
     second_factor(request, conn, auth.user)     # a new user is a new way in (D-095)
+    password, made = _new_password(body.password, body.generate)
     try:
-        uid = users.create_user(conn, body.username, body.password, is_admin=body.is_admin)
+        uid = users.create_user(conn, body.username, password, is_admin=body.is_admin, must_change=True)
     except ValueError as e:
         raise ApiError(400, 'invalid', str(e)) from None
     repo.audit(conn, household_id=None, user_id=auth.user.id, action='user.create', row_id=str(uid),
-               detail={'is_admin': body.is_admin})
-    return {'id': uid}
+               detail={'is_admin': body.is_admin, 'generated': body.generate})
+    return {'id': uid, 'password': made}
 
 
 def _user(conn: Any, uid: int) -> users.User:
@@ -140,20 +155,25 @@ def set_admin(user_id: int, body: AdminFlag, request: Request, conn: Conn, auth:
 
 
 class PasswordBody(Body):
-    password: Annotated[str, Field(max_length=256)]
+    password: Annotated[str, Field(max_length=256)] | None = None
+    generate: bool = False
 
 
 @router.post('/users/{user_id}/password')
 def reset_password(user_id: int, body: PasswordBody, request: Request, conn: Conn, auth: Admin) -> dict[str, Any]:
-    """An admin reset: every session of that user is signed out."""
+    """An admin reset: every session of that user is signed out, and the password is temporary (D-117): they
+    choose their own at the next sign-in (not when admins reset their own). `generate` as for a new user."""
     second_factor(request, conn, auth.user)
     _user(conn, user_id)
+    password, made = _new_password(body.password, body.generate)
+    own = user_id == auth.user.id
     try:
-        users.set_password(conn, user_id, body.password, keep_token=auth.token if user_id == auth.user.id else None)
+        users.set_password(conn, user_id, password, keep_token=auth.token if own else None, must_change=not own)
     except ValueError as e:
         raise ApiError(400, 'invalid', str(e)) from None
-    repo.audit(conn, household_id=None, user_id=auth.user.id, action='password.reset', row_id=str(user_id))
-    return {'ok': True}
+    repo.audit(conn, household_id=None, user_id=auth.user.id, action='password.reset', row_id=str(user_id),
+               detail={'generated': body.generate})
+    return {'ok': True, 'password': made}
 
 
 @router.post('/users/{user_id}/2fa/reset')

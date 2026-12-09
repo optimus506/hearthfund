@@ -56,18 +56,19 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `get_summary` | read | Checkbook balance, forecast low and date, year end, bills due soon with no status, alerts |
 | `get_bank_connection` | read | The optional Plaid connection: linked banks, last sync, problems, postings waiting, and the bank's balance next to the checkbook's with the reason for a difference (`agree`, `postings`, `pending`, `unexplained`) and a plain-words `message` |
 | `sync_bank` | write | Sync with the banks linked through Plaid: new postings become one waiting bank upload (reconcile it as usual), card purchases go to the Card page. `refresh: true` asks the bank first (paid Plaid add-on; only when `get_bank_connection` says `can_refresh`) |
-| `get_paydays` | read | Money left before the next payday, the bills due before it, the pay periods after it |
+| `get_paydays` | read | Money left before the next payday, the bills due before it, the pay periods after it; `card_buckets` |
+| `get_card_bucket` | read | Per credit card, what is already on it and still has to move from checking: items charged by hand (who, when) and, as automatic items, due autopay card bills and purchases the linked card showed (`source`: hand, autopay or card), with totals, and `credit`: money already moved that the next charges use up (D-119, D-120) |
 | `list_upcoming_bills` | read | Open rows due in the next `days` (late ones included), status and balance after each |
 | `get_forecast` | read | The balance after each date for the next `days`; the low in that window and over the whole forecast |
 | `can_we_afford` | read | Adds a purchase or extra income to the forecast without saving it: yes / tight / no |
 | `list_expected_items` | read | Money expected to come or go that the bank has not posted |
-| `get_debts` | read | Debts and loans (not checking or savings), with any promo's end date, APR after and deferred interest |
+| `get_debts` | read | Debts and loans (not checking or savings), with any promo's end date, APR after and deferred interest; for credit cards the limit (`limit_source` bank or typed), available credit and share used, and `credit_totals` over all cards (D-116) |
 | `get_investments` | read | Investment accounts: balance, where it comes from (`bank` or `typed`), its change over a month, a quarter, a year and since the start, the total and the total by date. A summary: a change includes money paid in or out |
 | `get_payoff_plan` | read | Debt-free date with the household's saved payoff settings (the Debts page's), or any given in their place: avalanche or snowball, an extra each month or a budget line it follows (`extra_series`); promo verdicts and warnings |
 | `get_report` | read | Money in and out by group, planned or actual |
 | `get_goals` | read | Goals and progress: emergency fund, savings targets, debt-free countdown |
 | `get_checkup` | read | Each bill against what the bank shows |
-| `card_transfer_plan` | read | How much to move to a credit card: its open card-funded rows due through `through` (default the day before the next payday) and their total; `get_paydays` has `card_transfers` per period |
+| `card_transfer_plan` | read | How much to move to a credit card: its open card-funded rows due through `through` (default the day before the next payday) and their total; `get_paydays` has `card_transfers` per period; `bucket` is what is already on the card |
 | `get_recap` | read | The monthly recap (`span` `month`) or year in review (`year`) for `period` (`YYYY-MM` or `YYYY`, default the last full one): money in and out against the period before, card spending against its budget, top payees, bills paid and open, new subscriptions, price changes, wins |
 | `list_recurring_charges` | read | Subscriptions and recurring charges from the bank and card history: amount, monthly or yearly, next date, cost per month, price changes, new or stopped, what budgets it; `group` `bill` or `subscription` (totals split as `bills_monthly` and `subscriptions_monthly`), `generic` (PayPal and the like), status `irregular` (late, but the payee still charges); `hidden`: ones marked "not a subscription" |
 | `hide_recurring_charge` | write | Mark a payee (`source` `bank` or `card`, `payee`) "not a subscription": out of the list and the totals, now and later; `hidden: false` shows it again |
@@ -87,6 +88,9 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `remove_row` | write | Mark a row as not happening (undo with `undo_row_change`) |
 | `mark_row_done` | write | Mark a row already paid or received: in the bank but not matched, such as a refund (undo with `undo_row_change`) |
 | `undo_row_change` | write | Undo a row's Remove, Already paid or Change |
+| `charge_row_to_card` | write | Charged to credit card: `amount` (default all) of an open bill or spending row goes into the card's bucket, the rest stays on the row; `expected_amount` guards against charging the same money twice (D-119) |
+| `undo_card_charge` | write | Take back one charge: the bucket item leaves and its amount goes back on its row |
+| `clear_card_credit` | write | The credit on a card was really paying it down: set it to nothing, so later charges count against checking again (D-120) |
 | `move_row` | write | List a row right after another (such as the payday that funds it) |
 | `list_uploads` | read | Uploaded exports and the saved column layouts |
 | `upload_bank_export` | write | Upload a CSV, OFX or QFX export as text (about 1 MB at most); `mapping` and `save_as` for a new CSV layout |
@@ -96,7 +100,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `delete_upload` | write | Hide an upload (its postings stay in the history); `with_postings: true` deletes a waiting, unreconciled one and its postings |
 | `list_series` | read | Recurring income, bills and spending lines, and the credit cards that can pay one |
 | `add_series` | write | Add a recurring income, bill or spending line (cadence, first date, `interval` for every N weeks or months); returns its id and first dates |
-| `set_series_details` | write | Change a recurring item's card, debt link, status, group, notes, `labels` (chips every row of it shows) or `no_schedule` (true: nothing is scheduled for it, so its rows stay out of the "not scheduled" alert); its rows keep their amounts |
+| `set_series_details` | write | Change a recurring item's card, debt link, status, group, notes, `labels` (chips every row of it shows), `no_schedule` (true: nothing is scheduled for it, so its rows stay out of the "not scheduled" alert) or `parts` (its breakdown, `[{name, amount}]` in cents; the amount stays the budget, `list_series` shows `parts_left`; `[]` clears it, D-118); its rows keep their amounts |
 | `list_rules` | read | Payee rules in the order they are tried, and what a rule can clear |
 | `test_rule` | read | Which rule a bank line (description, signed amount) would match |
 | `add_rule` | write | Add a payee rule, last or `before` another rule |

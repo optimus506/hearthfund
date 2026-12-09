@@ -28,7 +28,7 @@ from hbudget.db import plaid as plaid_db
 from hbudget.io import ImportProblem
 
 from .config import Settings
-from .deps import ApiError, NeedLogin, NeedTwoFactor, session_token
+from .deps import ApiError, NeedLogin, NeedPasswordChange, NeedTwoFactor, session_token
 from .security import (
     SECURE_SESSION_COOKIE,
     SESSION_COOKIE,
@@ -290,6 +290,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({'error': 'two_factor_required',
                                  'message': 'Turn on two-factor sign-in first (Account).'}, status_code=403)
         return RedirectResponse('/account/2fa', status_code=303)
+
+    @app.exception_handler(NeedPasswordChange)
+    async def need_password_change(request: Request, exc: NeedPasswordChange) -> Response:
+        if _wants_json(request):
+            return JSONResponse({'error': 'password_change_required',
+                                 'message': 'Choose your own password first (Account).'}, status_code=403)
+        return RedirectResponse('/account', status_code=303)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
