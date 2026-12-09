@@ -25,3 +25,5 @@ dist/
 build/
 *.egg-info/
 .prev-build/
+# the image build's copy of CHANGELOG.md (Dockerfile)
+src/hbudget/CHANGELOG.md

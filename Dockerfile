@@ -18,6 +18,8 @@ RUN pip install --require-hashes -r requirements.lock \
 COPY pyproject.toml README.m[d] LICENSE* ./
 RUN test -f README.md || echo "# Hearthfund" > README.md
 COPY src ./src
+# the release notes the app shows after an upgrade (D-122)
+COPY CHANGELOG.md ./src/hbudget/CHANGELOG.md
 RUN pip install --no-deps --no-build-isolation . \
  && pip uninstall -y setuptools pip \
  && python -m compileall -q /opt/venv

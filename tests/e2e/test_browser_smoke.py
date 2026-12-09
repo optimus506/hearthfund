@@ -101,6 +101,39 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         assert '/h/' in page.url
         h = page.url.split('/bills')[0]
 
+        # "What's new" (D-122): a new user sees nothing; after an upgrade the notes open once, Got it marks them seen
+        assert page.locator('#whatsNew').count() == 0
+        import sqlite3
+        db = sqlite3.connect(data / 'hbudget.db')
+        db.execute("UPDATE users SET seen_version = NULL")
+        db.commit()
+        db.close()
+        page.reload()
+        page.wait_for_selector('#whatsNew[open] li')
+        assert page.locator('#whatsNewTitle').inner_text().startswith('New in Hearthfund ')
+        assert page.locator('#whatsNew strong').count() > 0        # **bold** became text in <strong>, not markup
+        page.click('#whatsNew .sheet-head .btn')
+        page.wait_for_load_state('networkidle')
+        page.reload()
+        page.wait_for_load_state('networkidle')
+        assert page.locator('#whatsNew').count() == 0
+        page.click('#whatsNewLink')                                  # opened by hand at any time
+        page.wait_for_selector('#whatsNew[open] h3')
+        page.click('#whatsNew .sheet-head .btn')
+        # the easter egg (D-124): seven quick clicks on the footer name open Hearth flight; Esc closes it
+        for _ in range(7):
+            page.click('#brand')
+        page.wait_for_selector('dialog.egg[open] canvas')
+        page.wait_for_timeout(2800)                                  # the hearth turns into the ship
+        page.keyboard.down('Space')
+        page.keyboard.down('ArrowUp')
+        page.wait_for_timeout(600)
+        page.keyboard.up('ArrowUp')
+        page.keyboard.up('Space')
+        page.keyboard.press('Escape')
+        page.wait_for_selector('dialog.egg', state='detached')
+        assert 'sheet-open' not in (page.get_attribute('html', 'class') or '')
+
         # import the synthetic household (replace, not a dry run)
         page.goto(h + '/import')
         page.set_input_files('#bsFile', str(FIX / 'household.yaml'))
@@ -197,6 +230,12 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
 
         # a card export, then the Card tab: move a store to another category (D-083)
         card_csv = data / 'card.csv'
+        # budget vs actual (D-123): the reconciled rows show what was paid against their budget
+        page.goto(h + '/checkup')
+        page.wait_for_selector('#bvaTable table tr.total')
+        assert '$' in page.inner_text('#bvaTable tbody')
+        page.select_option('#bvaMonths', '3')
+        page.wait_for_function('() => document.querySelectorAll("#bvaTable thead th").length === 5')
         card_csv.write_text('Date,Description,Amount\n03/02/2029,CORNER MARKET #12,-40.00\n'
                             '03/04/2029,KIOSK,-5.00\n')
         page.goto(h + '/reconcile')

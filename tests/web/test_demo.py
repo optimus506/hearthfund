@@ -40,6 +40,9 @@ def test_every_tab_has_data_and_the_export_reconciles(app, tmp_path, today):
     assert flow['sources'] and flow['groups'] and flow['totals']['money_in'] > 0
     assert c.api('GET', '/flow?view=planned').json()['flow']['groups']
     assert c.api('GET', '/checkup').json()['checkup']['bills']
+    bva = c.api('GET', '/budget-vs-actual').json()['budget_vs_actual']
+    assert len(bva['months']) == 6 and bva['lines'] and bva['totals']
+    assert c.api('GET', '/budget-vs-actual?months=25').status_code == 400
     assert c.api('GET', '/card').json()['summary']['weeks']
     assert c.api('GET', '/rules').json()['rules']
     assert c.api('GET', '/expected').json()['items']
@@ -54,6 +57,8 @@ def test_every_tab_has_data_and_the_export_reconciles(app, tmp_path, today):
     assert r.status_code == 200, r.text
     assert r.json()['balance'] == p['latest_balance']
     assert c.api('GET', '/summary').json()['reconciled_through'] == p['through']
+    bva = c.api('GET', '/budget-vs-actual').json()['budget_vs_actual']
+    assert any(m['actual'] for x in bva['lines'] for m in x['months'])       # the reconciled rows show what was paid
     text = c.get('/api/h/%d/export/backup.yaml' % c.hid).content       # its own backup loads back
     dry = c.post('/api/h/%d/import/billsystem' % c.hid, files={'file': ('backup.yaml', text)},
                  data={'mode': 'replace', 'dry_run': '1'}, headers={'X-CSRF-Token': c.csrf})

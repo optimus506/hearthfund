@@ -531,6 +531,12 @@ def op_checkup(c: Caller) -> dict[str, Any]:
     return hh.get_checkup(c.m)
 
 
+def op_budget_vs_actual(c: Caller, months: int = 6) -> dict[str, Any]:
+    if not isinstance(months, int) or not 1 <= months <= 24:
+        raise ApiError(400, 'invalid', 'months is a whole number from 1 to 24.')
+    return hh.get_budget_vs_actual(c.m, months)
+
+
 # ---------------------------------------------------------------- card spending (the Card page; #33, D-083)
 
 MAX_PERIODS = 120
@@ -1084,6 +1090,12 @@ def goals(c: Reader) -> dict[str, Any]:
 @router.get('/checkup', summary='Bill check-up: what the bank shows against the budget')
 def checkup(c: Reader) -> dict[str, Any]:
     return op_checkup(c)
+
+
+@router.get('/budget-vs-actual', summary='Planned against paid per recurring item, month by month (months 1-24, '
+            'default 6, the current month included)')
+def budget_vs_actual(c: Reader, months: Annotated[int, Query(ge=1, le=24)] = 6) -> dict[str, Any]:
+    return op_budget_vs_actual(c, months)
 
 
 @router.get('/recap', summary='The monthly recap or the year in review (span month or year, period YYYY-MM or YYYY)')

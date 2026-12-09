@@ -41,6 +41,7 @@ ROLES = {
     ('DELETE', '/investments/{account_id}/balance/{day}'): 'editor',
     ('POST', '/investments/file'): 'editor', ('POST', '/investments/import'): 'editor',
     ('GET', '/flow'): 'viewer', ('GET', '/checkup'): 'viewer', ('GET', '/card'): 'viewer',
+    ('GET', '/budget-vs-actual'): 'viewer',
     ('PUT', '/card/categories'): 'editor',
     ('GET', '/recurring'): 'viewer', ('GET', '/calendar'): 'viewer', ('GET', '/recap'): 'viewer',
     ('PUT', '/recurring/hidden'): 'editor', ('PUT', '/alerts/snooze'): 'contributor',
@@ -239,7 +240,7 @@ PUBLIC = {('GET', '/login'), ('POST', '/login'), ('GET', '/setup'), ('POST', '/s
 SIGNED_IN = {('GET', '/logout'), ('GET', '/account'), ('POST', '/account/password'), ('GET', '/switch'),
              ('GET', '/admin'), ('GET', '/h/{hid}'), ('GET', '/account/2fa'), ('POST', '/account/2fa/start'),
              ('POST', '/account/2fa/cancel'), ('POST', '/account/2fa/confirm'), ('POST', '/account/2fa/codes'),
-             ('POST', '/account/2fa/off')}
+             ('POST', '/account/2fa/off'), ('GET', '/api/whats-new'), ('POST', '/api/whats-new/seen')}
 
 
 def test_every_route_is_in_a_known_table(app):

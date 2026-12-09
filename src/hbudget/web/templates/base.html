@@ -21,7 +21,7 @@
 {%- else %}<path d="M5 12h.01M12 12h.01M19 12h.01"/>{% endif -%}
 </svg>
 {%- endmacro %}
-<body{% if household %} class="has-nav"{% endif %}>
+<body{% if household %} class="has-nav"{% endif %}{% if user and not user.must_change and user.seen_version != version %} data-whats-new="1"{% endif %}>
 <a class="skip" href="#main">Skip to content</a>
 <div class="wrap">
   <header class="top">
@@ -72,10 +72,12 @@
   <main id="main" class="main">
   {% block content %}{% endblock %}
   </main>
-  <p class="foot">Hearthfund {{ version }} · runs on your own server; {% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% else %}nothing leaves it.{% endif %}</p>
+  <p class="foot"><span id="brand">Hearthfund</span> {% if user %}<button type="button" class="linkbtn" id="whatsNewLink" title="What's new" aria-label="{{ version }}, what's new">{{ version }}</button>{% else %}{{ version }}{% endif %} · runs on your own server; {% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% else %}nothing leaves it.{% endif %}</p>
 </div>
 <script type="application/json" id="page-data">{{ page_data|tojson }}</script>
 <script type="module" src="{{ static }}/js/api.js"></script>
+<script type="module" src="{{ static }}/js/egg.js"></script>
+{% if user %}<script type="module" src="{{ static }}/js/whatsnew.js"></script>{% endif %}
 {% if household %}<script type="module" src="{{ static }}/js/search.js"></script>
 <script type="module" src="{{ static }}/js/tabs.js"></script>{% endif %}
 {% block scripts %}{% endblock %}

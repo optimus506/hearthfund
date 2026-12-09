@@ -131,7 +131,7 @@ Sizes: S = under a day, M = a few days, L = a week or more.
 
 In rough order. Open an issue to argue for a different one.
 
-- [ ] **Budget vs actual per bill**: what each bill was planned at against what the bank paid, month by month
+- [x] **Budget vs actual per bill**: what each bill was planned at against what the bank paid, month by month
       (Check-up compares the latest payment today)
 - [ ] **Category trends with caps**: spending per category over the months, against the caps
 - [ ] **Other currencies and formats**: a currency symbol and number and date formats per household (1.0 is US

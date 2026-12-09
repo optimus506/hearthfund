@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib import resources
 
+from hbudget import __version__
+
 from .connection import transaction
 
 __all__ = [
@@ -51,6 +53,7 @@ class User:
     password_changed_at: str | None
     two_factor: bool = False      # two-factor sign-in is on (hbudget.db.twofactor)
     must_change: bool = False     # the password is temporary: an admin set or generated it (D-117)
+    seen_version: str | None = None   # the release whose notes the user has seen (D-122)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +146,14 @@ def _user(row: sqlite3.Row | None) -> User | None:
     if row is None:
         return None
     return User(row['id'], row['username'], bool(row['is_admin']), bool(row['disabled']), row['created_at'],
-                row['password_changed_at'], row['totp_enabled_at'] is not None, bool(row['must_change_password']))
+                row['password_changed_at'], row['totp_enabled_at'] is not None, bool(row['must_change_password']),
+                row['seen_version'])
+
+
+def set_seen_version(conn: sqlite3.Connection, user_id: int, version: str) -> None:
+    """The user has seen the release notes up to `version` (D-122)."""
+    with transaction(conn):
+        conn.execute('UPDATE users SET seen_version = ? WHERE id = ?', (version, user_id))
 
 
 def user_count(conn: sqlite3.Connection) -> int:
@@ -166,9 +176,10 @@ def _insert_user(conn: sqlite3.Connection, name: str, password_hash: str, *, is_
     at = _iso(_now(now))
     try:
         with transaction(conn):
+            # a new user starts on this release: no "What's new" until the next upgrade (D-122)
             cur = conn.execute('INSERT INTO users (username, password_hash, is_admin, created_at, password_changed_at,'
-                               ' must_change_password) VALUES (?, ?, ?, ?, ?, ?)',
-                               (name, password_hash, int(is_admin), at, at, int(must_change)))
+                               ' must_change_password, seen_version) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                               (name, password_hash, int(is_admin), at, at, int(must_change), __version__))
     except sqlite3.IntegrityError:
         raise ValueError('That username is taken.') from None
     assert cur.lastrowid is not None

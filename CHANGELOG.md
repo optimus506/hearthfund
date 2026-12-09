@@ -9,6 +9,20 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **What's new after an upgrade.** The first time each person opens a page after the server is upgraded, a
+  window shows the release notes of every version since the one they last saw (at most five). **Got it** puts
+  them away for that person until the next upgrade. People added after an upgrade start on that version. The
+  version number in the footer opens the latest notes at any time. The image now carries CHANGELOG.md for this
+  (D-122).
+- **Budget vs actual, by month** on Bills > Check-up. Each recurring item gets a column per month: what was paid
+  (the bank postings that paid it, partial payments and card charges) over its original budget, flagged when it
+  is off by more than the variance setting, with totals for pay, bills and spending. Pick 3, 6 or 12 months. A
+  row changed by hand still compares with the budget it started at; one marked paid with no bank record says so
+  instead of showing $0. Also `GET /api/v1/budget-vs-actual` and the MCP tool `get_budget_vs_actual` (D-123).
+- A small surprise for the curious, somewhere in the footer. It runs entirely in your browser and keeps no data
+  but a best score there (D-124).
+
 ## 1.5.0 - 2026-12-09
 
 ### Added

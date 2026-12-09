@@ -68,6 +68,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `get_report` | read | Money in and out by group, planned or actual |
 | `get_goals` | read | Goals and progress: emergency fund, savings targets, debt-free countdown |
 | `get_checkup` | read | Each bill against what the bank shows |
+| `get_budget_vs_actual` | read | Each recurring item, month by month: original budget against what was paid (`months` 1-24, default 6) |
 | `card_transfer_plan` | read | How much to move to a credit card: its open card-funded rows due through `through` (default the day before the next payday) and their total; `get_paydays` has `card_transfers` per period; `bucket` is what is already on the card |
 | `get_recap` | read | The monthly recap (`span` `month`) or year in review (`year`) for `period` (`YYYY-MM` or `YYYY`, default the last full one): money in and out against the period before, card spending against its budget, top payees, bills paid and open, new subscriptions, price changes, wins |
 | `list_recurring_charges` | read | Subscriptions and recurring charges from the bank and card history: amount, monthly or yearly, next date, cost per month, price changes, new or stopped, what budgets it; `group` `bill` or `subscription` (totals split as `bills_monthly` and `subscriptions_monthly`), `generic` (PayPal and the like), status `irregular` (late, but the payee still charges); `hidden`: ones marked "not a subscription" |
@@ -161,6 +162,7 @@ the forecast. Errors are
 | `GET /api/v1/report?view=planned` | read | `planned`, `actual` (last 12 full months) or `recent` (last 2) |
 | `GET /api/v1/goals` | read | |
 | `GET /api/v1/checkup` | read | |
+| `GET /api/v1/budget-vs-actual?months=6` | read | As `get_budget_vs_actual` |
 | `GET /api/v1/cards/{id}/transfer` | read | `through` optional (default the day before the next payday); 404 for an id that is not a credit card |
 | `GET /api/v1/recap?span=month&period=2029-02` | read | As `get_recap` |
 | `GET /api/v1/recurring` | read | Subscriptions and recurring charges (as `list_recurring_charges`) |

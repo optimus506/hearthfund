@@ -51,6 +51,45 @@ async function render() {
 render().catch((e) => say(msg, e.message, 'err'));
 loadSummary();
 
+// budget vs actual (D-123): one row per recurring item, a column per month; each cell is what was paid with
+// the budget under it, flagged when it is off by more than the variance setting
+const KIND = { income: 'Pay', bill: 'Bills', spending: 'Spending' };
+const FLAG = { open: 'not finished', changed: 'amount changed by hand', removed: "marked won't be paid",
+  no_record: 'marked paid, no bank record', shared: 'one bank posting paid several rows; split by amount' };
+function bvaCell(c, kind) {
+  if (!c.rows) return el('td', { class: 'r muted', text: '—' });
+  const bad = kind === 'income' ? c.verdict === 'under' : c.verdict === 'over' || c.verdict === 'under';
+  const good = kind === 'income' && c.verdict === 'over';
+  const text = c.actual == null ? 'no record' : money(c.actual);
+  const note = c.flags.map((f) => FLAG[f] || f).join('; ');
+  return el('td', { class: 'r num', title: note || null },
+    el('span', { class: bad ? 'chip warn' : good ? 'chip good' : (c.verdict === 'open' ? 'muted' : null), text: text + (c.flags.includes('open') ? ' so far' : '') }),
+    el('small', { class: 'sub', text: 'of ' + money(c.planned) + (c.flags.includes('changed') ? ' *' : '') }));
+}
+async function renderBva() {
+  const n = $('bvaMonths').value;
+  const { budget_vs_actual: r } = await api('GET', '/budget-vs-actual?months=' + encodeURIComponent(n));
+  if (!r.lines.length) { $('bvaTable').replaceChildren(el('div', { class: 'empty', text: 'No recurring items in these months yet.' })); return; }
+  const head = ['Item', ...r.months.map((m) => ({ t: fmtD(m, { month: 'short', year: '2-digit' }), r: true })), { t: 'Total', r: true }];
+  const rows = [];
+  for (const kind of ['income', 'bill', 'spending']) {
+    const lines = r.lines.filter((x) => x.kind === kind);
+    if (!lines.length) continue;
+    for (const x of lines) {
+      rows.push(el('tr', {}, el('td', { text: x.name }), ...x.months.map((c) => bvaCell(c, kind)),
+        el('td', { class: 'r num' }, el('b', { text: money(x.actual) }), el('small', { class: 'sub', text: 'of ' + money(x.planned_with_actual) }))));
+    }
+    const t = (r.totals.find((y) => y.kind === kind) || { months: [] }).months;
+    rows.push(el('tr', { class: 'total' }, el('td', {}, el('b', { text: KIND[kind] + ' total' })),
+      ...t.map((m) => el('td', { class: 'r num' }, el('b', { text: money(m.actual) }), el('small', { class: 'sub', text: 'of ' + money(m.planned) }))),
+      el('td', {})));
+  }
+  $('bvaTable').replaceChildren(table(head, rows),
+    el('p', { class: 'muted small', text: 'Flagged when more than ' + r.variance_pct + '% off. * the amount was changed by hand; hover a month for details.' }));
+}
+$('bvaMonths').addEventListener('change', () => renderBva().catch((e) => say(msg, e.message, 'err')));
+renderBva().catch((e) => say(msg, e.message, 'err'));
+
 // spending caps: saved as soon as one is added or removed
 let setup = null;
 async function renderCaps() {
