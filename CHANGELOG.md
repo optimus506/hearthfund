@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.5.0 - 2026-12-09
+
 ### Added
 - **Charged to credit card.** On Bills, a bill or spending row's Change panel has **Charged to credit card**: pick
   the card and the amount (all of the row by default). That money goes into the card's **To move to <card> now**
