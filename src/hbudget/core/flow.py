@@ -172,6 +172,8 @@ def planned(budget: Budget, *, today: date) -> Flow:
     sources: dict[str, Cents] = defaultdict(int)
     pay = 0
     groups: dict[str, dict[str, Cents]] = defaultdict(lambda: defaultdict(int))
+    # a card-bucket item counts under the line it was charged from (D-121), once: its row gave the amount up
+    line_of = {r.id: r.series_id for r in budget.rows}
     for r in budget.rows:
         if r.state is not RowState.OPEN or not start <= r.due_date < end or r.amount == 0:
             continue
@@ -180,7 +182,8 @@ def planned(budget: Budget, *, today: date) -> Flow:
             if r.kind is Kind.INCOME:
                 pay += abs(r.amount)
         else:
-            name = group_of.get(r.series_id or '', group_of.get(r.name, 'Other'))
+            sid = line_of.get(r.charge.from_row) if r.charge else r.series_id
+            name = group_of.get(sid or '', group_of.get(r.name, 'Other'))
             groups[name][r.name] += r.amount
     note = 'Budget rows due %s to %s.' % (start.isoformat(), (end - timedelta(days=1)).isoformat())
     return _pack(budget, start, end, sources, groups, note, True, pay)

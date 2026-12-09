@@ -139,7 +139,8 @@ def test_read_endpoints(admin, anon):
                                               'date': '2029-03-05'}]}).json()
     assert w['verdict'] == 'no' and w['after']['low'] < w['before']['low']
     assert get(anon, '/expected', t).json() == {'items': []}
-    assert get(anon, '/debts', t).json() == {'debts': [], 'stale_after_days': 35}
+    assert get(anon, '/debts', t).json() == {'debts': [], 'stale_after_days': 35, 'credit_totals': {
+        'cards': 0, 'limit': 0, 'owed': 0, 'available': 0, 'utilization_bp': None, 'no_limit': [], 'typed': []}}
     assert 'debt_free_on' in post(anon, '/debts/payoff', t, {'method': 'snowball'}).json()
     assert 'flow' in get(anon, '/report', t, params={'view': 'planned'}).json()
     assert 'checkup' in get(anon, '/checkup', t).json()
@@ -293,7 +294,9 @@ def test_mcp_handshake_and_tools(admin, anon):
     assert 'get_summary' in read_tools and 'add_expected_item' not in read_tools and 'set_bill_status' not in read_tools
     assert set(all_tools) - read_tools == {
         'add_expected_item', 'set_bill_status', 'set_expected_item_status', 'change_row_amount', 'add_row',
-        'remove_row', 'mark_row_done', 'undo_row_change', 'move_row', 'upload_bank_export', 'reconcile_preview',
+        'remove_row', 'mark_row_done', 'undo_row_change', 'charge_row_to_card', 'undo_card_charge', 'clear_card_credit',
+        'move_row',
+        'upload_bank_export', 'reconcile_preview',
         'reconcile_apply', 'delete_upload', 'set_series_details', 'add_series', 'sync_bank',
         'add_rule', 'update_rule', 'delete_rule',
         'reorder_rules', 'set_series_amount', 'set_series_seasonal', 'update_debt', 'list_changes',

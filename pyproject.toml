@@ -38,7 +38,7 @@ version = {attr = "hbudget.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-hbudget = ["web/templates/**/*", "web/static/**/*", "db/migrations/*.sql", "schema/*.json", "schema/*.yaml"]
+hbudget = ["web/templates/**/*", "web/static/**/*", "db/migrations/*.sql", "schema/*.json", "schema/*.yaml", "schema/*.txt"]
 
 [tool.ruff]
 line-length = 120

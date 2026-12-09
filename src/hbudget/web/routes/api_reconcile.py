@@ -290,7 +290,8 @@ WAITING_NOTES = {
 def fingerprint(version: int, result: reconcile.ReconcileResult) -> str:
     """What the user decided on: the budget version and every proposal's id and targets. Apply refuses (409) when
     it no longer matches, so a decision is never applied to proposals that changed in between."""
-    doc = [version, [(p.id, p.txn_id, list(p.row_ids), p.kind) for p in result.proposals],
+    doc = [version, [(p.id, p.txn_id, list(p.row_ids), p.kind, list(p.part or ()), p.credit)
+                     for p in result.proposals],
            [(a.txn_id, a.row_id, a.amount) for a in result.auto]]
     return hashlib.sha256(json.dumps(doc).encode()).hexdigest()[:32]
 
@@ -399,7 +400,10 @@ def _undo_data(before: Budget, after: Budget) -> dict[str, Any]:
     return {'rows_before': [old[i] for i in changed], 'rows_after': [new[i] for i in changed],
             'start_balance': before.start_balance, 'as_of': views.iso(before.as_of),
             'last_reconciled_through': views.iso(before.last_reconciled_through), 'expected_done': done,
-            'balance_after': after.start_balance, 'as_of_after': views.iso(after.as_of)}
+            'balance_after': after.start_balance, 'as_of_after': views.iso(after.as_of),
+            # card credit (D-120): what each card had before and after, when the reconciliation changed it
+            'credit_before': {a.id: a.moved_ahead for a in before.accounts},
+            'credit_after': {a.id: a.moved_ahead for a in after.accounts}}
 
 
 def undo(m: Member, rec_id: str) -> dict[str, Any]:
@@ -426,11 +430,22 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
         if b.start_balance != data['balance_after'] or views.iso(b.as_of) != data['as_of_after']:
             raise ApiError(409, 'changed', 'The checkbook balance changed after the reconciliation, so it cannot be '
                                            'undone.')
+        credit_before: dict[str, int] = data.get('credit_before') or {}
+        credit_after: dict[str, int] = data.get('credit_after') or {}
+        moved = [a.name for a in b.accounts if a.id in credit_after and credit_before.get(a.id) != credit_after[a.id]
+                 and a.moved_ahead != credit_after[a.id]]
+        if moved:
+            raise ApiError(409, 'changed', 'The credit on %s was used or changed after the reconciliation. Undo those '
+                                           'card charges first.' % ', '.join(moved))
         put = {x['id']: repo.row_from(x) for x in data['rows_before']}
         done = set(data['expected_done'])
 
         def fn(cur: Budget) -> Budget:
+            accounts = tuple(replace(a, moved_ahead=credit_before.get(a.id, a.moved_ahead))
+                             if a.id in credit_before and credit_before[a.id] != credit_after.get(a.id) else a
+                             for a in cur.accounts)
             return replace(cur, rows=tuple(put.get(r.id, r) for r in cur.rows), start_balance=data['start_balance'],
+                           accounts=accounts,
                            as_of=date.fromisoformat(data['as_of']),
                            last_reconciled_through=date.fromisoformat(data['last_reconciled_through'])
                            if data['last_reconciled_through'] else None,

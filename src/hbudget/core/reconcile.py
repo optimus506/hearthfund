@@ -13,8 +13,9 @@ from typing import Literal
 
 from . import alerts as alerts_mod
 from . import forecast as fc
+from .cardbucket import add_credit, is_item
 from .ledger import clear_row, generate, horizon_end, order_key, ordered, reduce_row
-from .models import BankTxn, Budget, Kind, LedgerRow, PayeeRule, RowState, RuleKind, Status, row_status
+from .models import AccountKind, BankTxn, Budget, Kind, LedgerRow, PayeeRule, RowState, RuleKind, Status, row_status
 from .money import Cents, fmt
 from .rules import classify
 
@@ -68,6 +69,11 @@ class Proposal:
     group: str
     can_reduce: bool
     expected_id: str | None = None
+    # a card payment (D-120): the card, the bucket item it pays only part of (row id, amount), and what is left
+    # over after everything on the card, which becomes the card's credit
+    card: str | None = None
+    part: tuple[str, Cents] | None = None
+    credit: Cents = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +220,7 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
     s = budget.settings.reconcile
     rows = [r for r in ordered(budget.rows) if r.state is RowState.OPEN]
     by_id = budget.series_by_id()
+    cards = {a.id for a in budget.accounts if a.kind is AccountKind.CREDIT_CARD}
     claimed: set[str] = set()
     auto: list[AutoMatch] = []
     proposals: list[Proposal] = []
@@ -303,32 +310,69 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
     n = 0
     for t, rule in pending:
         if rule.kind is RuleKind.CARD:
-            mine = sorted((r for r in rows if r.id not in claimed and rule.card is not None and r.card == rule.card
-                           and r.amount > 0), key=lambda r: (r.due_date, order_key(r)))
-            pool = [r for r in mine if r.due_date <= t.posted]
-            ahead = not pool
-            if ahead:      # paid a little before the rows it covers: look a few days ahead (a proposal, as always)
-                pool = [r for r in mine if r.due_date <= t.posted + timedelta(days=CARD_AHEAD_DAYS)]
-            pick: list[LedgerRow] = []
-            total, payment = 0, -t.amount
-            for r in pool:
-                if total >= payment:
-                    break
-                if pick and abs(total + r.amount - payment) > abs(total - payment):
-                    break
-                pick.append(r)
-                total += r.amount
-            if not pick:
+            card, payment = rule.card, -t.amount
+            if card is None:              # a card rule with no card: nothing to pay (as before)
                 unknown.append(Unknown(t.id, 'card payment, but no open card-funded rows dated up to %d days after '
                                              'it' % CARD_AHEAD_DAYS))
                 continue
+            # 1) the card's bucket first, oldest first (D-120): what was charged to it and its autopay bills that
+            # are due; the last item it reaches may be paid in part, the rest of it stays in the bucket
+            bucket = sorted((r for r in rows if r.id not in claimed and r.card == card and is_item(r, by_id, t.posted)),
+                            key=lambda r: (r.order_date, r.seq, r.id))
+            pick: list[LedgerRow] = []
+            total, part = 0, None
+            for r in bucket:
+                if total + r.amount <= payment:
+                    pick.append(r)
+                    total += r.amount
+                    continue
+                if payment > total:
+                    part = (r.id, payment - total)
+                    total = payment
+                break
+            # 2) then, as before, the card-funded rows dated up to the payment (a little after it when the
+            # bucket had nothing): the rows whose total comes closest to what is left
+            ahead = False
+            if total < payment:
+                taken = {r.id for r in bucket}
+                mine = sorted((r for r in rows if r.id not in claimed and r.id not in taken and r.card == card
+                               and r.amount > 0), key=lambda r: (r.due_date, order_key(r)))
+                pool = [r for r in mine if r.due_date <= t.posted]
+                ahead = not pool and not pick
+                if ahead:      # paid a little before the rows it covers: look a few days ahead (a proposal, always)
+                    pool = [r for r in mine if r.due_date <= t.posted + timedelta(days=CARD_AHEAD_DAYS)]
+                more, owed = 0, payment - total
+                for r in pool:
+                    if more >= owed:
+                        break
+                    if more and abs(more + r.amount - owed) > abs(more - owed):
+                        break
+                    pick.append(r)
+                    more += r.amount
+                total += more
+            # 3) what is left after everything on the card is a credit later charges to it use up (only for a card
+            # the household has as a credit-card account; otherwise, as before, nothing is kept)
+            credit = max(payment - total, 0) if card in cards else 0
+            if not pick and part is None and not credit:
+                unknown.append(Unknown(t.id, 'card payment, but no open card-funded rows dated up to %d days after '
+                                             'it' % CARD_AHEAD_DAYS))
+                continue
+            bits = ['card payment covers these rows (%s of %s)' % (fmt(total), fmt(payment))] if pick or part else \
+                ['nothing on the card to pay yet']
+            if part:
+                bits.append('%s of %s, the rest stays to move' % (fmt(part[1]), next(r.name for r in bucket
+                                                                                       if r.id == part[0])))
+            if credit:
+                bits.append('%s becomes credit on the card that later charges use up' % fmt(credit))
+            if ahead and pick:
+                bits.append('dated after the payment')
             n += 1
-            proposals.append(Proposal('P%d' % n, t.id, tuple(r.id for r in pick), 'card_bundle',
-                                      'card payment covers these card-funded rows (%s of %s)%s'
-                                      % (fmt(total), fmt(payment), '; dated after the payment' if ahead else ''),
-                                      total, t.id,
-                                      len(pick) == 1 and pick[0].amount > payment))
+            proposals.append(Proposal('P%d' % n, t.id, tuple(r.id for r in pick), 'card_bundle', '; '.join(bits),
+                                      total, t.id, len(pick) == 1 and part is None and pick[0].amount > payment,
+                                      card=card, part=part, credit=credit))
             claimed.update(r.id for r in pick)
+            if part:
+                claimed.add(part[0])
             continue
         alts: list[LedgerRow] = []
         for target in rule.targets:
@@ -452,6 +496,9 @@ def _check_assign(budget: Budget, result: ReconcileResult, accept: Mapping[str, 
         if by_pid[pid].txn_id in assign:
             raise ValueError('%s is about a bank line you chose rows for: leave one of the two' % pid)
         used.update({i: 'cleared by %s' % pid for i in by_pid[pid].row_ids})
+        reached = by_pid[pid].part
+        if reached:
+            used[reached[0]] = 'paid in part by %s' % pid
     part: dict[str, Cents] = {}
     for tid, a in assign.items():
         t = lines.get(tid)
@@ -546,6 +593,13 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, Literal[
             else:
                 b = clear_row(b, rid, t.id, t.posted)
                 cleared.append(ClearedLine(rid, r.name, r.due_date, r.amount, t.id, 'accepted %s' % pid))
+        if p.kind == 'card_bundle' and how == 'clear':
+            if p.part:                                  # the bucket item it reached: paid in part (D-120)
+                r = rows[p.part[0]]
+                b = reduce_row(b, r.id, p.part[1], t.id)
+                cleared.append(ClearedLine(r.id, r.name, r.due_date, p.part[1], t.id, 'part paid %s' % pid))
+            if p.credit and p.card:
+                b = add_credit(b, p.card, p.credit)
     # the rows the person chose for a line (in the file's order): paid by it like any cleared row
     order = {t.id: i for i, t in enumerate(result.prepared.new)}
     assigned: list[tuple[str, Cents]] = []

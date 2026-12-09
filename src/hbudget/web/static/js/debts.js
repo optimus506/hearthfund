@@ -31,7 +31,7 @@ function renderTable() {
       (d.apr_after_bp != null ? ', then ' + pct(d.apr_after_bp) : '') + (d.deferred_interest ? ' (deferred)' : '') }) : null),
     el('td', { class: 'r num', text: money(d.payment) }),
     el('td', { class: 'r num', text: d.minimum ? money(d.minimum) : '' }),
-    el('td', { class: 'r num', text: d.utilization_bp == null ? '' : pct(d.utilization_bp) }),
+    usedCell(d),
     el('td', { class: 'r num', text: money(d.monthly_interest) }),
     el('td', { class: 'num' }, d.as_of ? shortD(d.as_of) + '/' + d.as_of.slice(2, 4) : '', el('small', { class: 'sub' }, keptBy(d))),
     el('td', { class: 'actions' }, can('editor') ? el('div', { class: 'row-actions' },
@@ -48,6 +48,34 @@ function renderTable() {
   if (ds.some((d) => d.is_mortgage)) rows.push(total('Total without mortgage', ds.filter((d) => !d.is_mortgage)));
   box.replaceChildren(table(['Debt', { t: 'Balance', r: true }, { t: 'APR', r: true }, { t: 'Monthly', r: true }, { t: 'Minimum', r: true },
     { t: 'Used', r: true }, { t: 'Interest/mo', r: true }, 'As of', ''], rows));
+  renderCredit();
+}
+
+// a card's share of its limit used, and the credit left (D-116): the bank's own figures for a linked card
+function usedCell(d) {
+  const c = d.credit;
+  if (!c) return el('td', { class: 'r num', text: d.utilization_bp == null ? '' : pct(d.utilization_bp) });
+  const tip = [c.limit == null ? 'No credit limit' : 'Limit ' + money(c.limit) + (c.limit_source === 'bank' ? ' from the bank' + (c.limit_as_of ? ' (' + longD(c.limit_as_of) + ')' : '') : ' (typed in)'),
+    c.available != null ? money(c.available) + ' available' + (c.available_source === 'bank' ? ', as the bank counts it' : '') : d.source === 'bank' ? 'Available credit: not sent by the bank' : '',
+    c.held ? money(c.held) + ' of pending purchases or holds already taken off' : '',
+    c.bank_limit != null ? 'The bank says the limit is ' + money(c.bank_limit) : '',
+    c.stale ? 'The bank\'s figures are old: sync again' : ''].filter(Boolean).join('. ');
+  return el('td', { class: 'r num', title: tip }, c.utilization_bp == null ? '' : pct(c.utilization_bp),
+    c.available != null ? el('small', { class: 'sub', text: money0(c.available) + ' left' + (c.held ? ', ' + money0(c.held) + ' held' : '') }) : null);
+}
+
+// all cards together (D-116): limits, owed, available credit and use; cards without a limit are named, not counted
+let creditTotals = null;
+function renderCredit() {
+  const box = $('debtCredit'), t = creditTotals;
+  box.hidden = !t || !t.cards;
+  if (box.hidden) return;
+  const name = (id) => (accounts.find((a) => a.id === id) || { name: id }).name;
+  const parts = [t.cards === 1 ? '1 credit card' : t.cards + ' credit cards', money0(t.owed) + ' owed'];
+  if (t.limit) parts.push(money0(t.limit) + ' in limits (' + pct(t.utilization_bp) + ' used)', money0(t.available) + ' available');
+  let text = parts.join(' · ') + '.';
+  if (t.no_limit.length) text += ' No limit known for ' + t.no_limit.map(name).join(', ') + ': left out of the limits and the share used.';
+  box.textContent = text;
 }
 
 // who keeps the balance: a linked bank account, or you (marked when the reminder says it is time, D-105)
@@ -126,9 +154,23 @@ function edit(d) {
   $('dMin').value = d.minimum ? centsInput(d.minimum) : ''; $('dLimit').value = d.limit == null ? '' : centsInput(d.limit);
   $('dPromo').value = d.promo_ends || ''; $('dAfter').value = d.apr_after_bp == null ? '' : (d.apr_after_bp / 100).toFixed(2);
   $('dDeferred').checked = d.deferred_interest; $('dMortgage').checked = d.is_mortgage; $('dInclude').checked = d.include_in_payoff;
+  limitHint(d);
   $('dSave').textContent = 'Save changes'; $('dCancel').hidden = false; $('dName').focus();
 }
+// where the limit comes from (D-116): kept by the linked bank account, or typed in, with the bank's offered
+function limitHint(d) {
+  const hint = $('dLimitHint'), c = d && d.credit;
+  if (c && c.limit_source === 'bank') {
+    hint.replaceChildren('From the bank' + (c.limit_as_of ? ', ' + longD(c.limit_as_of) : '') + '; each sync keeps it. A limit typed here stays yours.');
+  } else if (c && c.bank_limit != null) {
+    hint.replaceChildren('The bank says ' + money(c.bank_limit) + '. ', el('button', { class: 'btn', type: 'button', text: 'Use the bank\'s limit', onclick: async (ev) => {
+      try { await busy(ev.currentTarget, () => api('PUT', '/accounts/' + encodeURIComponent(d.id) + '/limit-source', { source: 'bank' })); reset(); say(msg, 'The limit now comes from the bank.', 'ok'); await load(); } catch (e) { say(msg, e.message, 'err'); }
+    } }));
+  } else { hint.replaceChildren(); }
+  hint.hidden = !hint.childNodes.length;
+}
 function reset() {
+  limitHint(null);
   for (const f of F) { const n = $(f); if (n.type === 'checkbox') n.checked = f === 'dInclude'; else if (n.tagName !== 'SELECT') n.value = ''; }
   $('dKind').value = 'credit_card'; $('dSave').textContent = 'Add debt'; $('dCancel').hidden = true; $('dPaidByField').hidden = true;
 }
@@ -301,7 +343,7 @@ async function loadPlanSettings() {
 let planReady = false;
 async function load() {
   const [ac, sr] = await Promise.all([api('GET', '/accounts'), api('GET', '/series')]);
-  accounts = ac.accounts; reminder = ac.reminder; bills = sr.series.filter((s) => s.kind === 'bill');
+  accounts = ac.accounts; reminder = ac.reminder; creditTotals = ac.credit_totals; bills = sr.series.filter((s) => s.kind === 'bill');
   fillLines(sr.series);
   render(); if (!planReady) { await loadPlanSettings(); planReady = true; } await renderPlan(); loadSummary();
 }

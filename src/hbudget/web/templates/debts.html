@@ -9,6 +9,7 @@
   <div id="debtRemind"></div>
   <div id="debtQuick" hidden></div>
   <div id="debtTable"></div>
+  <p class="muted small" id="debtCredit" hidden></p>
   <form class="form" id="debtForm">
     <input type="hidden" id="dId">
     <div class="field"><label for="dName">Name</label><input id="dName" type="text" maxlength="60" placeholder="e.g. Card A"></div>
@@ -17,7 +18,8 @@
     <div class="field"><label for="dApr">APR %</label><input id="dApr" type="text" inputmode="decimal" placeholder="18.5"></div>
     <div class="field"><label for="dPay">Monthly payment</label><input id="dPay" type="text" inputmode="decimal"></div>
     <div class="field"><label for="dMin">Minimum payment</label><input id="dMin" type="text" inputmode="decimal" placeholder="optional"></div>
-    <div class="field"><label for="dLimit">Credit limit</label><input id="dLimit" type="text" inputmode="decimal" placeholder="optional"></div>
+    <div class="field"><label for="dLimit">Credit limit</label><input id="dLimit" type="text" inputmode="decimal" placeholder="optional">
+      <small class="muted" id="dLimitHint" hidden></small></div>
     <div class="field"><label for="dPromo">Promo rate ends</label><input id="dPromo" type="date"></div>
     <div class="field"><label for="dAfter">APR after promo %</label><input id="dAfter" type="text" inputmode="decimal" placeholder="optional"></div>
     <div class="field"><label for="dDeferred"><input id="dDeferred" type="checkbox"> Deferred interest</label></div>

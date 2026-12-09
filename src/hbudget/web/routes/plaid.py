@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import Field
 
+from hbudget.core import cardbucket
 from hbudget.core.cards import categorise
 from hbudget.core.models import Account, AccountKind, CardTxn
 from hbudget.core.payoff import NOT_DEBTS
@@ -83,6 +84,23 @@ def _audit(m: Member, action: str, row: str | None = None, **detail: Any) -> Non
 
 # ---------------------------------------------------------------- state
 
+def _row(a: pl.PlaidAccount) -> tuple[str, str, str, str, str, int | None, int | None, int | None]:
+    return a.account_id, a.name, a.mask, a.type, a.subtype, a.current, a.limit, a.available
+
+
+def keep_debt_limit(conn: sqlite3.Connection, hid: int, a: pdb.Account) -> bool:
+    """Give the debt this account keeps the credit limit the bank sent (D-116): always once the debt follows the
+    bank's limit, else only when the debt has no limit yet, which makes it follow from then on. A limit typed by
+    hand stays (the Debts page offers the bank's instead). True when the limit was written."""
+    if not a.debt or a.credit_limit is None:
+        return False
+    if not repo.note_debt_limit(conn, hid, a.debt, a.credit_limit, only_if_none=not a.limit_kept):
+        return False
+    if not a.limit_kept:
+        pdb.keep_limit(conn, hid, a.debt, True)
+    return True
+
+
 def shown_role(a: pdb.Account) -> str:
     """What the account is for, as the page and the API say it: `invest` when its balance is kept for an
     investment account (stored as tracking, next to the role `ignore`)."""
@@ -99,7 +117,10 @@ def status(request: Request, m: Member) -> dict[str, Any]:
                       'liabilities': it.liabilities, 'liabilities_note': it.liabilities_note,
                       'accounts': [{'account_id': a.account_id, 'name': a.name, 'mask': a.mask, 'type': a.type,
                                     'subtype': a.subtype, 'role': shown_role(a), 'current': a.current,
-                                    'debt': a.debt, 'terms': a.liability}
+                                    'debt': a.debt, 'terms': a.liability,
+                                    # credit accounts (D-116): null when the bank does not send it
+                                    'limit': a.credit_limit, 'available': a.available,
+                                    'balances_at': a.balances_at}
                                    for a in accts if a.item_id == it.item_id]})
     s = request.app.state.settings
     debts = [{'id': a.id, 'name': a.name} for a in load(m).accounts if a.kind not in NOT_DEBTS] if items else []
@@ -190,8 +211,7 @@ def exchange(body: ExchangeBody, request: Request, m: Owner) -> dict[str, Any]:
     sealed = pdb.seal(_key(request), access, pdb.aad(m.hid, item_id))
     with transaction(m.conn):
         pdb.add_item(m.conn, m.hid, item_id, institution, sealed, m.auth.user.username)
-        pdb.upsert_accounts(m.conn, m.hid, item_id, [(a.account_id, a.name, a.mask, a.type, a.subtype, a.current)
-                                                     for a in accts], dict(roles))
+        pdb.upsert_accounts(m.conn, m.hid, item_id, [_row(a) for a in accts], dict(roles))
         _audit(m, 'plaid.link', accounts=len(accts))
     return status(request, m)
 
@@ -321,6 +341,8 @@ def set_debt(account_id: str, body: DebtBody, request: Request, m: Owner) -> dic
         pdb.set_debt(m.conn, m.hid, account_id, body.debt)
         if body.debt is not None and acct.current is not None:
             repo.note_debt_balance(m.conn, m.hid, body.debt, m.today, acct.current)
+        if body.debt is not None:
+            keep_debt_limit(m.conn, m.hid, replace(acct, debt=body.debt, limit_kept=False))
     _audit(m, 'plaid.debt', debt=body.debt or '')
     return status(request, m)
 
@@ -459,9 +481,25 @@ def _card_upload(m: Member, acct: pdb.Account, institution: str) -> dict[str, An
         new, dup = repo.insert_card_txns(m.conn, m.hid, upload_id, txns)
         repo.audit(m.conn, household_id=m.hid, user_id=m.user_id, action='upload.card', row_id=upload_id,
                    detail={'rows': len(txns), 'new': new, 'duplicates': dup, 'source': 'plaid'})
+    added = _to_bucket(m, acct, txns)
     u = repo.get_upload(m.conn, m.hid, upload_id)
     assert u is not None
-    return _upload_json(u)
+    return {**_upload_json(u), **({'to_bucket': added} if added else {})}
+
+
+def _to_bucket(m: Member, acct: pdb.Account, txns: Sequence[CardTxn]) -> int:
+    """Purchases on a card that keeps a debt's balance (D-105) that match an open row planned on that card join the
+    card's bucket by themselves (D-121)."""
+    card, got = acct.debt, []
+    if not card or not cardbucket.from_purchases(load(m), txns, card, today=m.today)[1]:
+        return 0                                    # nothing matches: the budget is not touched
+
+    def fn(b: Any) -> Any:
+        nb, ids = cardbucket.from_purchases(b, txns, card, today=m.today)
+        got.extend(ids)
+        return nb
+    edit(m, 'card.auto', fn)
+    return len(got)
 
 
 def read_liabilities(conn: sqlite3.Connection, hid: int, c: pl.PlaidClient, token: str, item_id: str,
@@ -514,8 +552,8 @@ def fetch(conn: sqlite3.Connection, hid: int, c: pl.PlaidClient, key: bytes,
         have_bank = any(a.role == 'bank' for a in pdb.accounts(conn, hid))
         posted = [t for t in page.added if not t.pending]
         with transaction(conn):
-            pdb.upsert_accounts(conn, hid, it.item_id, [(a.account_id, a.name, a.mask, a.type, a.subtype, a.current)
-                                                        for a in accts], dict(pl.default_roles(accts, have_bank)))
+            pdb.upsert_accounts(conn, hid, it.item_id, [_row(a) for a in accts],
+                                dict(pl.default_roles(accts, have_bank)), now)
             stored = pdb.store_txns(conn, hid, [(t.plaid_id, t.account_id, t.posted, t.authorized, t.amount,
                                                  t.description) for t in posted])
             out['changed'] += pdb.known(conn, hid, [t.plaid_id for t in page.modified if not t.pending])
@@ -537,6 +575,7 @@ def fetch(conn: sqlite3.Connection, hid: int, c: pl.PlaidClient, key: bytes,
                     continue
                 if repo.note_debt_balance(conn, hid, a.debt, day, a.current):
                     out['debts'] += 1
+                    keep_debt_limit(conn, hid, a)
                 else:                                   # the debt was deleted: stop keeping it
                     pdb.set_debt(conn, hid, a.account_id, None)
             if liabilities and it.liabilities:

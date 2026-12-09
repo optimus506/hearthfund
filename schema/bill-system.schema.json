@@ -613,6 +613,29 @@
           "maxItems": 5,
           "description": "Short free-text labels shown as chips on its rows, e.g. [\"blue card\"]"
         },
+        "parts": {
+          "type": "array",
+          "maxItems": 30,
+          "description": "An optional breakdown of the amount, e.g. Holiday gifts: Mom 100, Dad 100. The amount stays the budget; parts that add up to less leave the rest not assigned (D-118).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "amount"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "amount": {
+                "$ref": "#/$defs/money"
+              }
+            }
+          }
+        },
         "no_schedule": {
           "type": "boolean",
           "default": false,
@@ -706,6 +729,10 @@
             "minItems": 2,
             "maxItems": 2
           }
+        },
+        "moved_ahead": {
+          "$ref": "#/$defs/money",
+          "description": "A credit card's credit (D-120): money moved to it before anything was charged; later charges use it up."
         }
       }
     },
@@ -1313,6 +1340,32 @@
           },
           "maxItems": 5,
           "description": "This row's own labels, shown after its recurring item's"
+        },
+        "charge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ],
+          "description": "A card-bucket item (D-119): charged to `card` from the row `from`, waiting for a transfer from checking. `took` is what came off that row.",
+          "properties": {
+            "from": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "by": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "took": {
+              "$ref": "#/$defs/money"
+            },
+            "auto": {
+              "type": "boolean",
+              "description": "Matched by itself from a purchase the linked card showed (D-121)."
+            }
+          }
         }
       }
     },

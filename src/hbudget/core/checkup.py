@@ -72,6 +72,8 @@ def compute(history: Sequence[BankTxn], budget: Budget) -> CheckUp:
     if not hist:
         return CheckUp(None, None, 0, (), ())
     open_rows = [r for r in budget.rows if r.state is RowState.OPEN]
+    # the budget is the line's usual row: not a card-bucket item, nor a row a card charge took part of (D-121)
+    charged = {r.charge.from_row for r in budget.rows if r.charge is not None}
     tol_tenths = budget.settings.alerts.bill_variance_bp // 10
     matched: dict[str, list[BankTxn]] = defaultdict(list)
     rules_used = []
@@ -87,7 +89,8 @@ def compute(history: Sequence[BankTxn], budget: Budget) -> CheckUp:
     for rule in rules_used:
         planned = []
         for target in rule.targets:
-            sizes = Counter(abs(r.amount) for r in open_rows if r.name == target or r.series_id == target)
+            sizes = Counter(abs(r.amount) for r in open_rows if (r.name == target or r.series_id == target)
+                            and r.charge is None and r.id not in charged)
             if sizes:
                 planned.append(sizes.most_common(1)[0][0])
         budget_amt = planned[0] if len(planned) == 1 else None

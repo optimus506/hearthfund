@@ -256,7 +256,8 @@ def op_paydays(c: Caller) -> dict[str, Any]:
     return {'today': h['today'], 'periods': [{**{k: p[k] for k in ('start', 'end', 'pay_in', 'out', 'balance_end',
                                                                      'low')},
                                               'bills': [_bill(r) for r in p['rows']],
-                                              'card_transfers': p['transfers']} for p in h['periods']]}
+                                              'card_transfers': p['transfers']} for p in h['periods']],
+            'card_buckets': h['buckets']}
 
 
 def op_card_transfer_plan(c: Caller, card_id: str, through: str | None = None) -> dict[str, Any]:
@@ -273,7 +274,35 @@ def op_card_transfer_plan(c: Caller, card_id: str, through: str | None = None) -
                       and r.amount < 0 and r.order_date > c.m.today)
         end = pays[0] - timedelta(days=1) if pays else c.m.today + timedelta(days=30)
     t = paydays_core.transfer_plan(b, card_id, through=end)
-    return {'through': end.isoformat(), **views.card_transfer(t, b)}
+    bucket = next((x for x in views.buckets(b, today=c.m.today) if x['card'] == card_id), None)
+    return {'through': end.isoformat(), **views.card_transfer(t, b), 'bucket': bucket}
+
+
+def op_charge_row(c: Caller, row_id: str, card: str, expected_amount: int, amount: int | None = None) -> dict[str, Any]:
+    """Charged to credit card (D-119): `amount` (default: all of it) of an open bill or spending row goes into the
+    card's bucket; the rest stays on the row."""
+    require(c, 'contributor')
+    was = _current(c, row_id, expected_amount)
+    with c.writing():
+        return hh.row_charge(row_id, hh.ChargeBody(card=card, amount=abs(was) if amount is None else amount,
+                                                   expected_amount=was), c.m)
+
+
+def op_uncharge_row(c: Caller, item_id: str) -> dict[str, Any]:
+    require(c, 'contributor')
+    with c.writing():
+        return hh.row_uncharge(item_id, c.m)
+
+
+def op_clear_card_credit(c: Caller, card: str) -> dict[str, Any]:
+    require(c, 'editor')
+    with c.writing():
+        return hh.card_credit_clear(card, c.m)
+
+
+def op_card_buckets(c: Caller, card: str | None = None) -> dict[str, Any]:
+    out = views.buckets(hh.load(c.m), today=c.m.today)
+    return {'buckets': [b for b in out if card is None or b['card'] == card]}
 
 
 def op_what_if(c: Caller, items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -334,12 +363,20 @@ def op_debts(c: Caller) -> dict[str, Any]:
             'monthly_interest', 'history')
     skip = {str(k) for k in NOT_DEBTS}
     old = (c.m.today - timedelta(days=STALE_DAYS)).isoformat()
+    data = hh.accounts_list(c.m)
+
+    def card(a: dict[str, Any]) -> dict[str, Any]:
+        # D-116: credit cards only (null for loans): available credit, where the limit came from and its date
+        cr = a['credit']
+        return {'available': cr and cr['available'], 'available_source': cr and cr['available_source'],
+                'limit_source': cr and cr['limit_source'], 'limit_as_of': cr and cr['limit_as_of'],
+                'bank_limit': cr and cr['bank_limit'], 'held': cr and cr['held']}
     return {'debts': [{**{k: a[k] for k in keys}, 'stale': not a['as_of'] or a['as_of'] < old,
                        # #97: typed balance + interest - reconciled payments of the linked items since as_of
                        'estimated_balance': a['estimate']['balance'] if a['estimate'] else None,
-                       'estimate': a['estimate']}
-                      for a in hh.accounts_list(c.m)['accounts'] if a['kind'] not in skip],
-            'stale_after_days': STALE_DAYS}
+                       'estimate': a['estimate'], **card(a)}
+                      for a in data['accounts'] if a['kind'] not in skip],
+            'credit_totals': data['credit_totals'], 'stale_after_days': STALE_DAYS}
 
 
 DEBT_FIELDS = frozenset({'balance', 'apr_bp', 'payment', 'minimum', 'limit', 'as_of', 'promo_ends', 'apr_after_bp',
@@ -776,7 +813,7 @@ def op_series(c: Caller) -> dict[str, Any]:
                         'cadence': str(s.schedule.cadence), 'interval': s.schedule.interval,
                         'start': s.schedule.start.isoformat(), 'status': str(s.status), 'card': s.card,
                         'group': s.group, 'active': s.active, 'notes': s.notes, 'labels': list(s.labels),
-                        'no_schedule': s.no_schedule} for s in b.series],
+                        'no_schedule': s.no_schedule, **(views.parts(s) if s.parts else {})} for s in b.series],
             'cards': cards}
 
 
@@ -807,15 +844,19 @@ def op_series_details(c: Caller, series_id: str, fields: dict[str, Any]) -> dict
     """Change a series' card, debt link, status, group or notes. Its rows keep their amounts; open rows from today
     on take the new card."""
     require(c, 'editor')
-    unknown = set(fields) - {'card', 'debt', 'status', 'group', 'notes', 'labels', 'no_schedule'}
+    unknown = set(fields) - {'card', 'debt', 'status', 'group', 'notes', 'labels', 'no_schedule', 'parts'}
     if unknown or not fields:
-        raise ApiError(400, 'invalid', 'Send one or more of card, debt, status, group, notes, labels, no_schedule.')
+        raise ApiError(400, 'invalid', 'Send one or more of card, debt, status, group, notes, labels, no_schedule, '
+                                       'parts.')
+    if 'parts' in fields and not isinstance(fields['parts'], list):
+        raise ApiError(400, 'invalid', 'parts is a list of {name, amount}.')
     if 'labels' in fields and not (isinstance(fields['labels'], list)
                                    and all(isinstance(x, str) for x in fields['labels'])):
         raise ApiError(400, 'invalid', 'labels is a list of short texts.')
     if 'no_schedule' in fields and not isinstance(fields['no_schedule'], bool):
         raise ApiError(400, 'invalid', 'no_schedule is true or false.')
     labels = hh._labels(fields['labels']) if 'labels' in fields else None
+    parts = hh._parts(fields['parts']) if 'parts' in fields else None
     if 'status' in fields and fields['status'] not in ('autopay', 'manual', 'none'):
         raise ApiError(400, 'invalid', 'status is autopay, manual or none.')
     for k, most in (('card', 40), ('debt', 40), ('group', 40), ('notes', 1000)):
@@ -835,7 +876,8 @@ def op_series_details(c: Caller, series_id: str, fields: dict[str, Any]) -> dict
         new = replace(old, card=card, debt=debt, status=Status(fields.get('status', old.status)),
                       group=fields.get('group', old.group) or None, notes=fields.get('notes', old.notes) or '',
                       labels=old.labels if labels is None else labels,
-                      no_schedule=fields.get('no_schedule', old.no_schedule))
+                      no_schedule=fields.get('no_schedule', old.no_schedule),
+                      parts=old.parts if parts is None else parts)
         b = replace(b, series=tuple(new if s.id == series_id else s for s in b.series))
         return hh.core(lambda: ledger.relabel_series(b, series_id, c.m.today))
     with c.writing():

@@ -229,6 +229,13 @@ it must have HTTPS, a long admin password, two-factor sign-in for every user, an
 router port straight to the app**, with or without HTTPS on the app itself: it then answers anyone on the
 internet, and it holds your whole financial history.
 
+**Passwords.** When the admin creates a user or resets someone's password (Admin page), or an owner adds a new
+member, the password can be typed or generated; a generated one is shown once, to copy. Either way it is
+temporary: at the first sign-in the person goes straight to Account and chooses their own before anything else
+works. Common passwords (and the username) are refused; a few unrelated words make a long password that is easy
+to remember. There is no "forgot password" e-mail: ask the admin for a reset, or, for the admin's own account,
+run `docker compose exec app hbudget create-admin USERNAME --reset-password`.
+
 **Two-factor sign-in.** Each user can turn it on under **Account > Two-factor sign-in**: signing in then needs
 the password and a 6-digit code from an authenticator app (any app that does time-based codes). Ten recovery
 codes are shown once at set-up; keep them off the computer. Turn it on whenever the app is reachable beyond

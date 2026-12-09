@@ -38,6 +38,15 @@ class NeedTwoFactor(Exception):
 TWO_FACTOR_OPEN = ('/account/2fa', '/logout')
 
 
+class NeedPasswordChange(Exception):
+    """The password is temporary (an admin set or generated it, D-117): pages redirect to /account, the session API
+    answers 403 until the user chooses their own. Account (its pages and forms) and signing out stay open."""
+
+
+def _password_open(path: str) -> bool:
+    return path in ('/account', '/logout') or path.startswith('/account/')
+
+
 def settings_of(request: Request) -> Settings:
     s: Settings = request.app.state.settings
     return s
@@ -81,6 +90,8 @@ def current_auth(request: Request, conn: Conn) -> Auth:
     user = users.get_user(conn, sess.user_id)
     if user is None or user.disabled:
         raise NeedLogin
+    if user.must_change and not _password_open(request.url.path):
+        raise NeedPasswordChange
     if settings_of(request).require_2fa and not user.two_factor and not request.url.path.startswith(TWO_FACTOR_OPEN):
         raise NeedTwoFactor
     return Auth(user, token, sess.csrf_token)

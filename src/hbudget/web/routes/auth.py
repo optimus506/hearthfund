@@ -276,6 +276,7 @@ def account_page(request: Request, conn: Conn, auth: CurrentAuth) -> Response:
     ctx = page_context(request, conn, auth, title='Account', page_data={'csrf': auth.csrf})
     ctx['households'] = hh
     ctx['two_factor'] = auth.user.two_factor
+    ctx['must_change'] = auth.user.must_change
     return _render(request, 'account.html', ctx)
 
 
@@ -285,10 +286,12 @@ async def change_password(request: Request, conn: Conn, auth: CurrentAuth,
                           new: Annotated[str, Form(max_length=256)] = '') -> Response:
     hh = [{'id': h.id, 'name': h.name, 'role': r} for h, r in repo.households_for_user(conn, auth.user.id)]
 
-    def page(status: int | None = None, headers: dict[str, str] | None = None, **kw: Any) -> Response:
+    def page(status: int | None = None, headers: dict[str, str] | None = None, *, changed: bool = False,
+             **kw: Any) -> Response:
         ctx = page_context(request, conn, auth, title='Account', page_data={'csrf': auth.csrf}, **kw)
         ctx['households'] = hh
         ctx['two_factor'] = auth.user.two_factor
+        ctx['must_change'] = auth.user.must_change and not changed
         resp = _render(request, 'account.html', ctx, status or (400 if 'error' in kw else 200))
         for k, v in (headers or {}).items():
             resp.headers[k] = v
@@ -315,12 +318,14 @@ async def change_password(request: Request, conn: Conn, auth: CurrentAuth,
     if result[0] != auth.user.id:
         repo.audit(conn, household_id=None, user_id=auth.user.id, action='password.change.failed')
         return page(error='The current password is not right.')
+    if auth.user.must_change and new == current:
+        return page(error='Choose a new password of your own, not the one you were given.')
     try:
         users.set_password(conn, auth.user.id, new, keep_token=auth.token)
     except ValueError as e:
         return page(error=str(e))
     repo.audit(conn, household_id=None, user_id=auth.user.id, action='password.change')
-    return page(notice='Password changed. Your other sessions were signed out.')
+    return page(changed=True, notice='Password changed. Your other sessions were signed out.')
 
 
 # ---------------------------------------------------------------- two-factor sign-in (D-095)

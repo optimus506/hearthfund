@@ -539,3 +539,16 @@ def test_row_changes_lists_added_removed_changed_and_flags_rows_before_existing_
     assert [r['id'] for r in ch['removed']] == ['b']
     assert [(r['id'], r['amount_was'], r['amount']) for r in ch['changed']] == [('a', 100000, 110000)]
     assert ch['counts'] == {'added': 2, 'removed': 1, 'changed': 1, 'check': 1}
+
+
+def test_rows_kept_from_before_card_charges_load_without_one() -> None:
+    """A row record saved before migration 0027 (e.g. kept to undo a reconciliation) has no charge_json (D-119)."""
+    from factories import D, row
+    from hbudget.core.models import Charge
+    from hbudget.db.repo import row_from, row_rec
+    r = row('x', 'X', 100, D(2029, 3, 1), charge=Charge('y', 'sam', 100))
+    rec = row_rec(r)
+    assert row_from(rec).charge == Charge('y', 'sam', 100)
+    del rec['charge_json']
+    assert row_from(rec).charge is None
+    assert row_from({**rec, 'charge_json': ''}).charge is None

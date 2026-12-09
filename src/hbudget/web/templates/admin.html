@@ -3,9 +3,11 @@
 <section class="card" aria-labelledby="h-u">
   <h2 id="h-u">Users</h2>
   <div id="users"></div>
+  <div id="made" hidden></div>
   <form class="form" id="userForm">
     <div class="field"><label for="uName">Username</label><input id="uName" type="text" maxlength="64" autocomplete="off"></div>
-    <div class="field"><label for="uPass">Password</label><input id="uPass" type="password" autocomplete="new-password" minlength="10"></div>
+    <div class="field"><label for="uPass">Password</label><input id="uPass" type="password" autocomplete="new-password" minlength="10" placeholder="empty: generate one">
+      <small class="muted">Temporary either way: they choose their own at the first sign-in.</small></div>
     <div class="field"><label for="uAdmin"><input id="uAdmin" type="checkbox"> Admin</label></div>
     <div class="field"><button class="btn primary" type="submit">Create user</button></div>
   </form>

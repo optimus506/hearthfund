@@ -1405,3 +1405,109 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** A rule option "ask, suggest rows by amount": needs a schema change and only helps rules
   someone thought to set up. Only a report warning: leaves the person to find and clear the row by hand. Matching
   automatically: an exact amount is a strong hint but not proof, so it stays a proposal.
+
+## D-116 A linked card's credit limit and available credit come from the bank (2026-12-08)
+- **Decision:** Every sync stores a linked credit account's `balances.limit` and `balances.available` (part of
+  the balances every sync already gets, no paid product) with the time they were read (migration 0024). A debt
+  kept by that account takes the bank's limit when it has none, and from then on follows it at every sync; a limit
+  typed by hand stays and the bank's is offered ("Use the bank's limit", `PUT /accounts/{id}/limit-source`).
+  Typing another limit makes it the household's again. Available credit is the bank's own figure when sent (shown
+  as is; pending purchases and holds the bank already took off are shown as `held`), else limit less balance.
+  The Debts page shows each card's share used and credit left, and all cards together: limits, owed, available,
+  share used; cards without a limit are named and left out of the limits. `get_debts` carries the same.
+  Credit cards count, and a debt of kind `other` kept by a linked credit account (a line of credit); loans,
+  mortgages and retirement loans have no revolving limit and are left out.
+- **Why:** The limit field existed but had to be typed, and nothing added the cards up. The bank sends the numbers
+  anyway.
+- **Alternatives:** Always overwrite the debt's limit with the bank's: a household that keeps its own figure (a
+  limit about to change, a shared line) would lose it at every sync. A source column on the debt itself: changes
+  the bill-system format and the backup for a fact that only exists while an account is linked, so the choice is
+  kept on the link (`plaid_accounts.limit_kept`) and goes with it. Computing available as limit less balance even
+  for linked cards: disagrees with the bank whenever purchases are pending.
+
+## D-117 Temporary passwords, generated on request, and a common-password check (2026-12-08)
+- **Decision:** A password set for someone else is temporary: an admin creating a user or resetting another
+  user's password, and an owner creating a new member. The setter may type it or have the server generate one
+  (four groups of five characters without look-alikes, about 100 bits, from `secrets`), which is returned once and
+  only its hash stored. Until the user chooses their own password (not the one given) under Account, every page
+  redirects there and the session API answers 403 `password_change_required` (migration 0025). An admin resetting
+  their own password, a user changing their own and the command-line reset are not temporary. Everywhere a
+  password is set, one on a bundled list of common passwords (9,126 entries of 10+ characters from a public list,
+  compared lowercased) or equal to the username is refused. Access tokens keep working through a reset.
+- **Why:** NIST SP 800-63B: check new passwords against commonly used ones, and a secret someone else chose is
+  not the user's. The admin no longer has to invent a password, and does not keep knowing the user's.
+- **Alternatives:** E-mail "forgot password": the app has no mail set-up, and a household server has an admin
+  and a command line for resets. Composition rules or forced periodic changes: NIST advises against both. A
+  plain-text list: carries real-world names and long digit runs into the public repository, where the
+  personal-data scan would flag them; the list is stored as the first 8 bytes of each entry's SHA-256 in base32
+  written as 14 letters (no digits at all), built by `scripts/common_passwords.py` from the public SecLists list (MIT licence).
+  A breached-password API (Have I Been Pwned): a network call per password from a LAN app that otherwise talks
+  to nobody.
+
+## D-118 Breakdowns: named parts inside a line; the line's amount stays the budget (2026-12-08)
+- **Decision:** A bill or spending line can carry an optional breakdown: named parts with amounts (Holiday gifts
+  500 -> Dad 100, Mom 100, Wife 200). The line's amount is the budget. The parts are a plan of how it splits;
+  parts that add up to less leave the rest "not assigned", and parts that add up to more are shown as over and
+  still saved. Planning only for now: rows, payments, reconciling and the forecast use the whole line (user).
+  Food works the same way: one Food line split into Groceries and Eating out (user). One level, at most 30
+  parts, names up to 40 characters; blank rows in the form are dropped.
+- **Why:** The user wants to open one budget line and divide it, not to roll several lines up into a total. A
+  first build of the second idea (categories over lines, via the item's group) did not match what they pictured
+  and was dropped before merging.
+- **Alternatives:** Categories that sum separate lines (built, tried and set aside). The line's amount following
+  the sum of its parts (the user wants the budget fixed and the gap shown). Ticking parts off with actual
+  amounts: later, if wanted. Separate rows per part: they would each need dates, statuses and reconciling.
+
+## D-119 Card buckets: "Charged to credit card" splits the row; the bucket counts until a payment clears it (2026-12-09)
+- **Decision:** Charging an open bill or spending row (or part of it) to a credit card makes a bucket item: an
+  open one-off row with the card and a `Charge` (the row it came from, who, and what it took off that row). The
+  rest stays on the row as open budget; a row charged in full is cleared with no bank line and shown "on card".
+  Charging more than the row puts the real amount in the item. One bucket per card, shown as "To move to <card>
+  now" on Home and Bills next to the existing per-payday "Move to <card>" amounts (user: both). Card bills on
+  autopay join the bucket by themselves when due ("Automatic", totalled apart from "Charged by hand"). Every item
+  counts against checking from now until a card payment clears it; it is never late. The page sends the row
+  amount it showed and a different amount is a 409, so two people cannot charge the same money twice. Undo per
+  item puts back exactly what it took. Contributors can charge (it is a mark, like a status).
+- **Next (agreed with the user):** card payments clear the bucket in reconcile, oldest first, partly paying the
+  last item, the extra as an extra card payment, never also used as a card bundle; an unmatched payment to a card leaves a credit
+  that later charges use up (money moved first). Later: Plaid purchases that match an open row join by
+  themselves; card debt, payoff and Report count each bill once; a reminder for items older than a pay period.
+- **Why:** Between "charged to the card" and "transfer posted" a row had no state: left open it showed as late,
+  removed or marked paid the forecast forgot that the money still had to leave checking.
+- **Alternatives:** A separate bucket table: every view of rows (forecast, reconcile, backups) would need to learn
+  it; an item as an open row is counted by all of them already. Moving the whole row to the card only: the user
+  charges part of a budget line (groceries) and keeps the rest.
+
+## D-120 Card payments pay the bucket first; what is left is credit the next charges use up (2026-12-09)
+- **Decision:** In reconcile, a payment to a card (a `card` rule) pays that card's bucket first, oldest item
+  first; the item it runs out on is paid in part (`reduce_row`) and the rest stays in the bucket. Then, as before,
+  the card-funded rows dated up to the payment. What is left, for a card the household has as a credit-card
+  account, is credit on the card (`Account.moved_ahead`): the next charges to it use the credit first (an item it
+  covers is cleared at once, so it never counts against checking; one it covers in part keeps the rest open), and
+  undoing such a charge gives it back. A payment with nothing on the card is all credit: the household often moves
+  money on payday and charges bills during the week (user: credit, not attaching items by hand later). It is
+  still a proposal the person accepts. "Count as debt payment" (editor) clears a credit that was really paying the card
+  down. Undoing the reconciliation restores the credit and is refused when a charge has used it since.
+- **Why:** A payment must count once: against the bucket, then against planned card rows, and the rest must not
+  disappear while the forecast keeps counting later charges against checking.
+- **Alternatives:** Attaching items to an already reconciled payment by hand (more steps every week). Treating
+  the rest as debt debt payment by default (the forecast would double count money moved first). Credit also paying
+  automatic (autopay) items as they fall due: not done yet; a card payment clears those.
+- **Not done here (agreed for part 3):** Plaid purchases that match an open row join the bucket by themselves;
+  card debt, payoff and Report count each bill once; a reminder for items older than a pay period.
+
+## D-121 Purchases from a linked card join its bucket; stale items; each bill counted once (2026-12-09)
+- **Decision:** When a Plaid card account that keeps a credit card's balance (D-105) brings in purchases, each new
+  one (at most 14 days old) that matches an open row planned on that card (`row.card`), due within 7 days of it,
+  not on autopay (those join on their due date, D-119), is charged to the closest such row as an automatic item
+  (`Charge.auto`): same amount first, else a bill or ask rule that names the row. A purchase is used once (the
+  item id comes from it); Undo takes back a wrong match. An item still in a bucket after two paydays (income rows
+  dated after it; with none, after 16 days) raises `card_bucket_stale`. The planned Report counts an item under the
+  line it came from; Check-up's budget ignores items and the rows a charge took part of. A card payment's bucket
+  part does not pay the debt down: items are never linked to a debt, so the payoff estimate (linked lines only)
+  leaves it out; only credit counted as a debt payment does.
+- **Why:** The issue's automatic items and its open questions (stale items, card debt, counting once); the user
+  approved going ahead without a test of each part.
+- **Alternatives:** Matching spending rows by card category (too loose: any coffee would eat the grocery budget).
+  Matching purchases from CSV card uploads too (no card account is known for them). A fixed 14-day stale age
+  (households paid monthly would be reminded every week).

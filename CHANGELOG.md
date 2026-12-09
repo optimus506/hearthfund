@@ -9,6 +9,52 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Charged to credit card.** On Bills, a bill or spending row's Change panel has **Charged to credit card**: pick
+  the card and the amount (all of the row by default). That money goes into the card's **To move to <card> now**
+  box at the top of Bills and Home, and the rest stays on the row as open budget (e.g. Grocery 250: charge 87.40,
+  162.60 stays). A row charged in full shows as *on card*. The box lists what was charged by hand (who and when)
+  and, as *Automatic*, card bills on autopay that are due, totalled apart. Everything in it counts against
+  checking until a card payment clears it, and nothing in it shows as late. **Undo** per item puts the amount
+  back on its row. Two people cannot charge the same money twice. Contributors can charge. MCP:
+  `charge_row_to_card`, `undo_card_charge`, `get_card_bucket`; buckets in `get_paydays` and `card_transfer_plan`
+  (D-119).
+- **Card payments clear the bucket.** When reconciling, a payment to a card pays its bucket first, oldest first;
+  the item it runs out on is paid in part and the rest stays to move. Then, as before, the card rows dated up to
+  the payment. Whatever is left becomes **credit on the card** ("Already moved to <card>"), and the next charges to
+  that card use it up instead of counting against checking again; a payment with nothing on the card yet is all
+  credit (moved first, charged later). **Count as debt payment** clears a credit that was really paying the card down.
+  Undoing the reconciliation takes the credit back (not after a charge has used it). MCP `clear_card_credit`;
+  `credit` in `get_card_bucket` (D-120).
+- **Purchases from a linked card join the bucket.** When a Plaid card account that keeps a debt's balance brings
+  in a purchase that matches an open row planned on that card (same amount, or its payee rule names the row, due
+  within a week), it goes into the card's bucket by itself, listed with the automatic items as "Bought on the
+  card"; Undo takes back a wrong match (D-121).
+- **Card charges waiting too long are pointed out**: an item still in a bucket after two paydays (the payment was
+  probably forgotten or not matched) shows a reminder on Home.
+- **Each bill counts once**: the planned Report counts a card charge under the line it came from, and Check-up's
+  budget for a line ignores rows a charge took part of.
+- **Breakdowns.** A bill or spending line can be split into named parts, e.g. *Holiday gifts* 500: Dad 100, Mom
+  100, Wife 200, or *Food*: Groceries, Eating out. The line's amount stays the budget; the item form's
+  **Breakdown** shows how much is assigned and what is left (or how far over), and **Add part** starts a new part
+  with what is left. Bill setup lists each line's breakdown, and an opened row on Bills shows it. Planning only:
+  paying and reconciling stay on the whole line. Kept in backups and the bill-system file (`parts`); `parts` on
+  `add_series` and `set_series_details` (D-118).
+- **Temporary and generated passwords.** When the admin creates a user or resets someone's password, or an owner
+  adds a new member, the password can be generated (shown once, to copy) or typed, and is temporary: at the first
+  sign-in the person is taken to Account to choose their own before anything else works. Admin API:
+  `generate: true` on `POST /api/admin/users` and `/users/{id}/password` (and on a household's `POST /members`)
+  returns the password once. Access tokens keep working through a reset (D-117).
+- **Common passwords are refused.** Wherever a password is set (setup, Account, Admin, Members, the command
+  line), one on a bundled list of common passwords, or the username itself, is refused (D-117).
+- **Credit limits and available credit from the bank.** A card linked through the bank connection now brings its
+  credit limit and the credit still available at every sync (no paid Plaid product). A debt without a limit takes
+  the bank's and keeps it up to date; a limit you typed stays, and the edit form offers *Use the bank's limit*.
+  Debts shows each card's share used and credit left (the bank's own figure, with pending purchases and holds it
+  already took off), and all cards together: limits, owed, available and share used, with cards that have no
+  limit named. Cards that are not linked use their typed limit. `get_debts` and `/api/v1/debts` carry the same
+  (D-116).
+
 ## 1.4.1 - 2026-12-08
 
 ### Fixed

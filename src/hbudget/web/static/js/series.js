@@ -1,5 +1,5 @@
 // Bill setup tab (Bills > Bill setup; the page key stays "series"): income, bills and spending lines (the recurring items rows are generated from), seasonal amounts.
-import { api, $, el, money, longD, toCents, centsInput, can, say, busy, submitter, arm, table, labelList } from './api.js';
+import { api, $, el, money, longD, toCents, centsInput, can, say, busy, submitter, arm, table, labelList, partsText } from './api.js';
 import { loadSummary } from './summary.js';
 
 const msg = $('msg');
@@ -35,7 +35,8 @@ function render() {
 function list(items) {
   return table(['Name', { t: 'Amount', r: true }, 'Schedule', 'Status', ''], items.map((s) => el('tr', {},
     el('td', {}, s.name + (s.active ? '' : ' (paused)'), ...(s.labels || []).map((t) => el('span', { class: 'chip label', text: t })),
-      s.no_schedule ? el('span', { class: 'chip label card', text: 'nothing to schedule' }) : null, s.notes ? el('div', { class: 'muted small', text: s.notes }) : null),
+      s.no_schedule ? el('span', { class: 'chip label card', text: 'nothing to schedule' }) : null, s.notes ? el('div', { class: 'muted small', text: s.notes }) : null,
+      s.parts && s.parts.length ? el('div', { class: 'small parts-line', text: partsText(s) }) : null),
     el('td', { class: 'r num', text: money(s.amount) + (s.month_amounts.length ? ' (seasonal)' : '') + (s.cycle_amounts.length ? ' (cycle)' : '') }),
     el('td', { class: 'small', text: describe(s) + (s.funded_by ? ' · paid from ' + (series.find((x) => x.id === s.funded_by) || {}).name : '') }),
     el('td', { text: s.status }),
@@ -55,7 +56,7 @@ function edit(s) {
   $('sCadence').value = c.cadence === 'monthly' && PRESETS.includes(c.interval) ? 'monthly:' + c.interval : c.cadence; $('sStart').value = c.start; $('sEnd').value = c.end || ''; $('sInterval').value = c.interval;
   $('sDay').value = c.day || ''; $('sDays').value = (c.days || []).join(','); $('sMonth').value = c.month || ''; $('sWeekend').value = c.weekend;
   $('sFunded').value = s.funded_by || ''; $('sStatus').value = s.status; $('sCard').value = s.card || ''; $('sGroup').value = s.group || '';
-  hint(); $('sActive').checked = s.active; $('sNotes').value = s.notes || ''; $('sLabels').value = (s.labels || []).join(', '); $('sNoSchedule').checked = !!s.no_schedule; $('sSave').textContent = 'Save changes'; $('sCancel').hidden = false; $('sName').focus();
+  hint(); $('sActive').checked = s.active; $('sNotes').value = s.notes || ''; $('sLabels').value = (s.labels || []).join(', '); $('sNoSchedule').checked = !!s.no_schedule; setParts(s.parts || []); $('sSave').textContent = 'Save changes'; $('sCancel').hidden = false; $('sName').focus();
   // the debt this item pays down (#97); an item with none is pre-filled with the debt of the same name
   const same = !s.debt && s.kind === 'bill' ? debts.find((a) => norm(a.name) === norm(s.name)) : null;
   $('sDebt').value = s.debt || (same ? same.id : '');
@@ -83,9 +84,42 @@ function fillDebts() {
 function reset() {
   for (const f of fields) { const n = $(f); if (n.type === 'checkbox') n.checked = true; else if (n.tagName !== 'SELECT') n.value = ''; }
   $('sKind').value = 'bill'; $('sCadence').value = 'monthly'; $('sWeekend').value = 'none'; $('sStatus').value = 'none'; $('sFunded').value = '';
-  $('sInterval').value = '1'; $('sNoSchedule').checked = false; hint(); $('sSave').textContent = 'Add'; $('sCancel').hidden = true; $('sDebt').value = ''; $('sDebtHint').hidden = true;
+  $('sInterval').value = '1'; $('sNoSchedule').checked = false; setParts([]); hint(); $('sSave').textContent = 'Add'; $('sCancel').hidden = true; $('sDebt').value = ''; $('sDebtHint').hidden = true;
 }
 $('sCancel').addEventListener('click', reset);
+
+// the breakdown (D-118): named parts of the amount; the amount stays the budget, the total shows what is left
+function partRow(p) {
+  const name = el('input', { type: 'text', maxlength: '40', class: 'part-name', placeholder: 'e.g. Mom', 'aria-label': 'Part name', value: p.name || '' });
+  const amt = el('input', { type: 'text', inputmode: 'decimal', class: 'part-amount', placeholder: '0.00', 'aria-label': 'Part amount', value: p.amount ? centsInput(p.amount) : '' });
+  const row = el('div', { class: 'part-row' }, name, amt,
+    el('button', { class: 'btn', type: 'button', text: 'Remove', 'aria-label': 'Remove part', onclick: () => { row.remove(); partsSum(); } }));
+  name.addEventListener('input', partsSum); amt.addEventListener('input', partsSum);
+  return row;
+}
+function readParts() {
+  return [...$('sParts').querySelectorAll('.part-row')].map((r) => {
+    const a = r.querySelector('.part-amount').value.trim();
+    return { name: r.querySelector('.part-name').value.trim(), amount: a === '' ? 0 : toCents(a) };
+  }).filter((p) => p.name || p.amount);
+}
+function partsLeft() {
+  return (toCents($('sAmount').value) || 0) - readParts().reduce((t, p) => t + (p.amount > 0 ? p.amount : 0), 0);
+}
+function partsSum() {
+  const ps = readParts(), out = $('sPartsSum');
+  if (!ps.length) { out.textContent = ''; out.className = 'small'; return; }
+  const left = partsLeft(), total = toCents($('sAmount').value) || 0;
+  out.textContent = money(total - left) + ' of ' + money(total) + ' assigned · ' + (left > 0 ? money(left) + ' left to assign' : left < 0 ? 'over by ' + money(-left) : 'all assigned');
+  out.className = 'small ' + (left < 0 ? 'bad' : left === 0 ? 'good' : 'muted');
+}
+function setParts(list) { $('sParts').replaceChildren(...list.map(partRow)); partsSum(); }
+// a new part starts with whatever is left to assign, so the last one makes it add up
+$('sPartAdd').addEventListener('click', () => {
+  const left = partsLeft(), row = partRow({ amount: readParts().length && left > 0 ? left : 0 });
+  $('sParts').append(row); partsSum(); row.querySelector('.part-name').focus();
+});
+$('sAmount').addEventListener('input', partsSum);
 $('seriesForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const amount = toCents($('sAmount').value);
@@ -94,9 +128,11 @@ $('seriesForm').addEventListener('submit', async (e) => {
     schedule: { cadence: cadence()[0], start: $('sStart').value, end: $('sEnd').value || null, interval: num('sInterval') || 1,
       day: num('sDay'), days: $('sDays').value.trim() ? $('sDays').value.split(',').map((x) => Number(x.trim())) : null, month: num('sMonth'), weekend: $('sWeekend').value },
     funded_by: $('sFunded').value || null, status: $('sStatus').value, card: $('sCard').value.trim() || null, debt: $('sDebt').value || null, group: $('sGroup').value.trim() || null, active: $('sActive').checked,
-    notes: $('sNotes').value.trim(), labels: labelList($('sLabels').value), no_schedule: $('sNoSchedule').checked };
+    notes: $('sNotes').value.trim(), labels: labelList($('sLabels').value), no_schedule: $('sNoSchedule').checked, parts: readParts() };
   const form = e.target;
   if (!body.name || !(amount >= 0) || !body.schedule.start) { say(form, 'Enter a name, a positive amount and a start date.', 'err'); return; }
+  if (body.parts.some((p) => !(p.amount >= 0))) { say(form, 'A part\'s amount is a number like 100 or 25.50.', 'err'); return; }
+  if (body.parts.some((p) => !p.name && p.amount)) { say(form, 'Give each part with an amount a name.', 'err'); return; }
   try {
     const id = $('sId').value;
     await busy(submitter(e), () => (id ? api('PUT', '/series/' + encodeURIComponent(id), body) : api('POST', '/series', body)));

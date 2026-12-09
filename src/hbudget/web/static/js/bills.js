@@ -1,5 +1,5 @@
 // Bills tab: rows grouped by the payday that funds them, status marks, Change / Already paid / Won’t be paid / Undo, chart, table.
-import { api, $, el, money, fmtD, shortD, toCents, centsInput, can, say, busy, table, arm, labelChips, labelList } from './api.js';
+import { api, $, el, money, fmtD, shortD, toCents, centsInput, can, say, busy, table, arm, labelChips, labelList, partsText } from './api.js';
 import { loadSummary } from './summary.js';
 import { lineChart } from './chart.js';
 
@@ -40,6 +40,51 @@ async function rowAction(r, action, body, btn) {
   }
 }
 
+// one card's bucket (D-119): money already on the card that still has to move from checking to it
+function bucketBox(b, opts) {
+  const o = opts || {};
+  const line = (x, auto) => el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'what' }, el('span', { class: 'name', text: x.name }),
+      el('span', { class: 'meta', text: x.source === 'card' ? 'Bought on the card ' + fmtD(x.on) + ' (the bank showed it)'
+        : auto ? 'Autopay on the card · due ' + fmtD(x.due) : 'Charged ' + fmtD(x.on) + (x.by ? ' by ' + x.by : '') })),
+    el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.amount) }),
+      (!auto || x.source === 'card') && !o.readOnly && can('contributor') ? el('button', { class: 'btn', type: 'button', text: 'Undo', 'aria-label': 'Take back the charge for ' + x.name,
+        onclick: (ev) => rowAction({ id: x.id }, 'uncharge', {}, ev.currentTarget) }) : null));
+  const split = [b.auto_total ? 'Automatic ' + money(b.auto_total) : '', b.hand_total ? 'Charged by hand ' + money(b.hand_total) : ''].filter(Boolean).join(' · ');
+  // money moved to the card before anything was charged (D-120): the next charges use it up
+  const credit = b.credit ? el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'what' }, el('span', { class: 'name', text: 'Already moved to ' + b.card_name }),
+      el('span', { class: 'meta', text: 'Credit from a card payment: the next charges to this card use it up instead of counting against checking' })),
+    el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(b.credit) }),
+      !o.readOnly && can('editor') ? el('button', { class: 'btn', type: 'button', text: 'Count as debt payment', title: 'It was paying the card down: stop using it for charges',
+        onclick: async (ev) => { if (!arm(ev.currentTarget, 'Sure? Count as debt payment')) return;
+          try { await busy(ev.currentTarget, () => api('POST', '/card-credit/' + encodeURIComponent(b.card) + '/clear', {})); await load(); } catch (e) { say(msg, e.message, 'err'); } } }) : null)) : null;
+  return el('section', { class: 'group bucket', 'aria-label': 'To move to ' + b.card_name },
+    el('div', { class: 'ghead' }, el('span', { class: 'who' }, b.total ? 'To move to ' + b.card_name + ' now' : b.card_name),
+      el('span', { class: 'num' }, el('b', { text: b.total ? money(b.total) : '' }))),
+    b.total ? el('p', { class: 'small muted' }, split + '. Already on the card: counted against checking until a card payment clears it.') : null,
+    credit,
+    ...b.automatic.map((x) => line(x, true)), ...b.by_hand.map((x) => line(x, false)));
+}
+
+// "Charged to credit card" (D-119): part or all of this row goes into a card's bucket, the rest stays on the row
+function chargeForm(r) {
+  const cards = state.data.credit_cards || [];
+  if (!cards.length || r.kind === 'income' || r.amount <= 0 || r.charge) return null;
+  const sel = el('select', { id: 'chcard-' + r.id, 'aria-label': 'Card' }, ...cards.map((c) => el('option', { value: c.id, text: c.name, selected: c.id === r.card })));
+  const amt = el('input', { type: 'text', inputmode: 'decimal', id: 'chamt-' + r.id, value: centsInput(r.amount), 'aria-label': 'Amount charged' });
+  const btn = el('button', { class: 'btn', type: 'button', text: 'Charge it', onclick: () => {
+    const cents = toCents(amt.value);
+    if (!(cents > 0)) { say(btn, 'Enter the amount charged, e.g. 87.40.', 'err'); return; }
+    rowAction(r, 'charge', { card: sel.value, amount: cents, expected_amount: r.amount }, btn);
+  } });
+  return el('div', { class: 'form charge' },
+    el('div', { class: 'field' }, el('label', { for: sel.id, text: 'Charged to credit card' }), sel),
+    el('div', { class: 'field' }, el('label', { for: amt.id, text: 'Amount charged' }), amt),
+    el('div', { class: 'field' }, btn),
+    el('p', { class: 'muted small', text: 'It moves into the card\'s "to move" bucket and stays counted against checking until the card payment clears it. Whatever is left stays on this row.' }));
+}
+
 function openEditor(id) {
   state.editing = state.editing === id ? null : id;
   state.editVal = null; state.focusEdit = state.editing != null;
@@ -69,6 +114,7 @@ function editor(r) {
       el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: cancel })),
     el('p', { class: 'muted small edithelp', text: (income ? 'Already received: the money is in the bank, take it out of the forecast. Won’t come in: it is not coming.'
       : 'Already paid: it has left the bank, take it out of the forecast. Won’t be paid: skip it and keep the money in the budget.') + ' Both can be undone.' }),
+    can('contributor') ? chargeForm(r) : null,
     el('div', { class: 'editmore' }, noteForm(r), labelsForm(r)));
 }
 
@@ -164,7 +210,9 @@ function renderList() {
   const today = new Date(d.today + 'T00:00');   // the server's "today": never before the budget's as-of date
   const horizon = new Date(today.getTime() + state.weeks * 7 * DAY);
   // removed rows stay out of the list unless asked for, or skipped on this visit (so Undo is at hand)
-  const gs = groups(d.rows.filter((r) => r.state !== 'removed' || state.showRemoved || state.justRemoved.has(r.id)));
+  // what is already on a card waits in that card's bucket, shown above the list (D-119), not as a bill
+  const gs = groups(d.rows.filter((r) => !r.in_bucket && !r.charge && (r.state !== 'removed' || state.showRemoved || state.justRemoved.has(r.id))));
+  for (const b of d.buckets || []) box.append(bucketBox(b));
   const pays = gs.filter((g) => g.pay).map((g) => g.pay.order);
   let hidden = 0;
   for (const g of gs) {
@@ -236,12 +284,18 @@ function billRow(r, d) {
   const changed = r.amount_was != null && !removed;
   const late = r.state === 'open' && r.due < d.today;
   const open = state.open.has(r.id) || state.editing === r.id;
+  // what has been charged to a card from this row (D-119); all of it: the row is "on card"
+  const charged = d.rows.filter((x) => x.charge && x.charge.from === r.id);
+  const onCard = done && charged.length > 0;
+  const cardsOf = [...new Set(charged.map((x) => (d.cards || {})[x.card] || x.card))].join(', ');
   const meta = el('span', { class: 'meta' }, 'Due ' + fmtD(r.due),
-    done ? (r.kind === 'income' ? ' · already received' : ' · already paid') : removed ? (r.kind === 'income' ? ' · won’t come in' : ' · won’t be paid, ' + money(r.amount) + ' back in the budget') : null,
+    onCard ? ' · on card (' + cardsOf + '), in its bucket' : charged.length ? ' · ' + money(charged.reduce((a, x) => a + x.amount, 0)) + ' charged to ' + cardsOf : null,
+    onCard ? null : done ? (r.kind === 'income' ? ' · already received' : ' · already paid') : removed ? (r.kind === 'income' ? ' · won’t come in' : ' · won’t be paid, ' + money(r.amount) + ' back in the budget') : null,
     changed ? ' · changed from ' + money(r.amount_was) : null,
     r.paid ? ' · ' + money(r.paid) + ' already paid' : null,
     late ? el('span', { class: 'late', text: ' · past due date, not posted yet' }) : null,
     r.spending ? ' · budget line' : null,
+    r.parts && r.parts.length ? ' · ' + r.parts.length + (r.parts.length === 1 ? ' part' : ' parts') : null,
     r.note ? el('span', { class: 'note', text: ' · ' + r.note }) : null);
   const itemNotes = r.series_id && (d.series.find((s) => s.id === r.series_id) || {}).notes;
   // a budget line has no status to choose, so its "Change…" opens the editor itself, not a strip holding a second Change
@@ -252,16 +306,23 @@ function billRow(r, d) {
   const label = r.spending || removed ? (removed ? 'Undo…' : 'Change…') : statusText(r);
   right.append(el('button', { class: 'pill' + (r.spending || removed ? ' plain' : ' s-' + r.status), type: 'button', 'aria-expanded': String(open),
     'aria-label': (r.spending || removed ? '' : 'Status: ' + label + '. ') + 'Change ' + r.name, text: label, onclick: flip }));
-  const row = el('div', { class: 'bill compact' + (removed ? ' removed' : '') + (open ? ' open' : ''), 'data-status': removed || r.spending ? 'none' : r.status },
+  const row = el('div', { class: 'bill compact' + (removed ? ' removed' : '') + (onCard ? ' oncard' : '') + (open ? ' open' : ''), 'data-status': removed || r.spending ? 'none' : r.status },
     el('i', { class: 'stripe' }), el('div', { class: 'what', onclick: flip }, el('span', { class: 'name', title: itemNotes || null }, r.name, ...(removed ? [] : labelChips(r, d.cards))), meta), right);
   const out = [row];
+  if ((open || state.editing === r.id) && r.parts && r.parts.length && !removed) {
+    out.push(el('div', { class: 'bill more parts' }, el('i', { class: 'stripe' }),
+      el('p', { class: 'small' }, el('b', { text: 'Breakdown of the ' + money(r.parts_of) + ' budget: ' }), partsText(r),
+        can('editor') ? el('a', { href: 'series', class: 'small', text: ' · change on Bill setup' }) : null)));
+  }
   if (open && !direct) {
     const acts = el('div', { class: 'acts' });
     if (!r.spending && !removed) acts.append(segment(r));
-    if (removed || changed) acts.append(el('button', { class: 'btn', type: 'button', text: 'Undo', disabled: !can('editor'), onclick: (ev) => rowAction(r, 'undo', null, ev.currentTarget) }));
+    if (onCard) acts.append(el('span', { class: 'small muted', text: 'Undo the charge in the card\'s bucket above.' }));
+    else if (removed || changed) acts.append(el('button', { class: 'btn', type: 'button', text: 'Undo', disabled: !can('editor'), onclick: (ev) => rowAction(r, 'undo', null, ev.currentTarget) }));
     else acts.append(el('button', { class: 'btn', type: 'button', text: 'Change', 'aria-expanded': String(state.editing === r.id), disabled: !can('editor'),
       onclick: () => openEditor(r.id) }));
     out.push(el('div', { class: 'bill more' }, el('i', { class: 'stripe' }), acts));
+    if (!removed && !can('editor') && can('contributor')) { const f = chargeForm(r); if (f) out.push(el('div', { class: 'bill more' }, el('i', { class: 'stripe' }), f)); }
   }
   if (state.editing === r.id) out.push(editor(r));
   return out;

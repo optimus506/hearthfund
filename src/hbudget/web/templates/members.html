@@ -7,7 +7,10 @@
   <form class="form" id="addForm">
     <div class="field"><label for="mUser">Username</label><input id="mUser" type="text" maxlength="64" autocomplete="off"></div>
     <div class="field"><label for="mRole">Role</label><select id="mRole"><option value="viewer">Viewer</option><option value="contributor">Contributor</option><option value="editor">Editor</option><option value="owner">Owner</option></select></div>
-    <div class="field"><label for="mPass">Password for the new user{% if user and user.is_admin %} (leave empty to add someone who already has an account){% endif %}</label><input id="mPass" type="password" autocomplete="new-password"></div>
+    <div class="field"><label for="mPass">Password for the new user{% if user and user.is_admin %} (leave empty to add someone who already has an account){% endif %}</label><input id="mPass" type="password" autocomplete="new-password">
+      <label for="mGen"><input id="mGen" type="checkbox"> Generate one</label>
+      <small class="muted">Temporary either way: they choose their own at the first sign-in.</small></div>
+    <div id="mMade" hidden></div>
     <div class="field"><button class="btn primary" type="submit">Add</button></div>
   </form>
 </section>

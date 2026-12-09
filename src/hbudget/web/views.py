@@ -6,10 +6,12 @@ from datetime import date, timedelta
 from typing import Any
 
 from hbudget.core import alerts as alerts_mod
+from hbudget.core import cardbucket, paydays
+from hbudget.core import credit as cr
 from hbudget.core import forecast as fc
 from hbudget.core import investments as inv
 from hbudget.core import labels as label_rules
-from hbudget.core import paydays
+from hbudget.core import parts as part_rules
 from hbudget.core import payoff as po
 from hbudget.core.alerts import Alert
 from hbudget.core.cards import OTHER, CardSummary, Period, Store, store
@@ -19,6 +21,7 @@ from hbudget.core.forecast import Forecast
 from hbudget.core.ledger import ordered
 from hbudget.core.models import (
     Account,
+    AccountKind,
     BankTxn,
     Budget,
     CardCategory,
@@ -102,7 +105,8 @@ def home(budget: Budget, history: list[BankTxn], *, today: date, days: int = 60)
             'periods': [{'start': iso(p.start), 'end': iso(p.end), 'pay_in': p.pay_in, 'out': p.out,
                          'balance_end': p.balance_end, 'low': p.low,
                          'rows': [row(r, by_id, None, today=today) for r in p.rows],
-                         'transfers': [card_transfer(t, budget) for t in p.transfers]} for p in per]}
+                         'transfers': [card_transfer(t, budget) for t in p.transfers]} for p in per],
+            'buckets': buckets(budget, today=today)}
 
 
 def card_names(budget: Budget) -> dict[str, str]:
@@ -117,15 +121,25 @@ def card_transfer(t: CardTransfer, budget: Budget) -> J:
 
 def row(r: LedgerRow, by_id: dict[str, Series], balance: int | None, *, today: date) -> J:
     s = by_id.get(r.series_id or '')
+    in_bucket = cardbucket.is_item(r, by_id, today)
     return {'id': r.id, 'key': row_key(r), 'series_id': r.series_id, 'name': r.name, 'kind': str(r.kind),
             'amount': r.amount, 'due': iso(r.due_date), 'order': iso(r.order_date), 'state': str(r.state),
             'status': str(row_status(r, by_id)),
             'status_override': str(r.status_override) if r.status_override else None,
             'amount_was': r.amount_was, 'paid': r.paid, 'card': r.card, 'balance': balance,
             'spending': r.kind is Kind.SPENDING or (s is not None and s.kind is Kind.SPENDING),
-            'late': r.state is RowState.OPEN and r.due_date < today, 'note': r.note,
+            'late': r.state is RowState.OPEN and r.due_date < today and not in_bucket, 'note': r.note,
+            'in_bucket': in_bucket,
+            'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
+                       'auto': r.charge.auto} if r.charge else None,
             'labels': list(label_rules.shown(r, by_id)), 'own_labels': list(r.labels),
-            'no_schedule': s is not None and s.no_schedule}
+            'no_schedule': s is not None and s.no_schedule, **(parts(s) if s is not None and s.parts else {})}
+
+
+def parts(s: Series) -> J:
+    """A line's breakdown (D-118): its parts, what they take of the amount, and what is left (below 0: over)."""
+    return {'parts': [{'name': p.name, 'amount': p.amount} for p in s.parts], 'parts_of': s.amount,
+            'parts_assigned': part_rules.assigned(s), 'parts_left': part_rules.left(s)}
 
 
 def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = None, end: date | None = None,
@@ -157,7 +171,24 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
             'low': f.low, 'cushion': budget.settings.alerts.cushion, 'chart': chart(f), 'cards': card_names(budget),
             'series': [{'id': s.id, 'name': s.name, 'kind': str(s.kind), 'status': str(s.status), 'notes': s.notes}
                        for s in budget.series],
-            'labels': list(label_rules.in_use(budget.series, budget.rows))}
+            'labels': list(label_rules.in_use(budget.series, budget.rows)),
+            'credit_cards': [{'id': a.id, 'name': a.name} for a in budget.accounts
+                             if a.kind is AccountKind.CREDIT_CARD],
+            'buckets': buckets(budget, today=today)}
+
+
+def buckets(budget: Budget, *, today: date) -> list[J]:
+    """Each card's bucket (D-119): money already on the card that still has to move from checking to it."""
+    names = card_names(budget)
+
+    def item(r: LedgerRow) -> J:
+        return {'id': r.id, 'name': r.name, 'amount': r.amount, 'on': iso(r.order_date), 'due': iso(r.due_date),
+                'by': r.charge.by if r.charge else None, 'from': r.charge.from_row if r.charge else None,
+                # where it came from: charged by a person, a purchase the linked card showed (D-121), or autopay
+                'source': 'autopay' if r.charge is None else 'card' if r.charge.auto else 'hand'}
+    return [{'card': b.card, 'card_name': names.get(b.card, b.card), 'total': b.total, 'hand_total': b.hand_total,
+             'auto_total': b.auto_total, 'credit': b.credit, 'by_hand': [item(r) for r in b.by_hand],
+             'automatic': [item(r) for r in b.automatic]} for b in cardbucket.buckets(budget, today)]
 
 
 def series(s: Series) -> J:
@@ -169,7 +200,8 @@ def series(s: Series) -> J:
             'funded_by': s.funded_by, 'status': str(s.status), 'card': s.card, 'debt': s.debt, 'group': s.group,
             'month_amounts': [[_months(m), a] for m, a in s.month_amounts], 'cycle_amounts': list(s.cycle_amounts),
             'active': s.active, 'notes': s.notes, 'generated_through': iso(s.generated_through),
-            'labels': list(s.labels), 'no_schedule': s.no_schedule}
+            'labels': list(s.labels), 'no_schedule': s.no_schedule,
+            'parts': [{'name': p.name, 'amount': p.amount} for p in s.parts], 'parts_left': part_rules.left(s)}
 
 
 def _months(m: object) -> str:
@@ -190,6 +222,22 @@ def account(a: Account, est: po.Estimate | None = None) -> J:
             'is_mortgage': a.is_mortgage, 'include_in_payoff': a.include_in_payoff, 'notes': a.notes,
             'utilization_bp': po.utilization(a), 'monthly_interest': po.monthly_interest(a),
             'history': [[iso(d), v] for d, v in a.history]}
+
+
+def credit_card(c: cr.CardCredit) -> J:
+    """A card's limit, available credit and use (D-116). `limit_source` bank|typed (null: no limit), `bank_limit`
+    the bank's limit when it differs from the debt's, `available_source` bank (the bank's own figure) or typed
+    (limit - owed), `held` what pending purchases and holds already took off the bank's available credit."""
+    return {'owed': c.owed, 'limit': c.limit, 'limit_source': c.limit_source, 'limit_as_of': iso(c.limit_as_of),
+            'bank_limit': c.bank_limit, 'available': c.available, 'available_source': c.available_source,
+            'held': c.held, 'utilization_bp': c.utilization_bp, 'stale': c.stale}
+
+
+def credit_totals(t: cr.Totals) -> J:
+    """All cards together (D-116): `limit` and `utilization_bp` count the cards with a limit, `no_limit` lists
+    the ids of the others; `typed` the ids counted with a limit typed by hand."""
+    return {'cards': t.cards, 'limit': t.limit, 'owed': t.owed, 'available': t.available,
+            'utilization_bp': t.utilization_bp, 'no_limit': list(t.no_limit), 'typed': list(t.typed)}
 
 
 def _change(c: inv.Change | None) -> J | None:

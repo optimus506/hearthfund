@@ -75,6 +75,13 @@ def add_user(tmp: Path, hid: int, username: str, role: str | None) -> None:
         conn.close()
 
 
+def own_password(c: TestClient, current: str, new: str = 'my own long password') -> None:
+    """Choose one's own password after signing in with a temporary one (D-117)."""
+    r = c.post('/account/password', data={'csrf_token': csrf_from(c.get('/account').text), 'current': current,
+                                          'new': new})
+    assert r.status_code == 200 and 'Password changed' in r.text, r.text[:300]
+
+
 def login(app, username: str, password: str = PASSWORD) -> Client:  # type: ignore[no-untyped-def]
     c = Client(app, base_url='http://testserver')
     r = c.get('/login')

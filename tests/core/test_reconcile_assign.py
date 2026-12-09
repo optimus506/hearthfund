@@ -31,7 +31,7 @@ def test_card_payment_dated_before_its_rows_is_proposed_not_automatic():
     assert res.auto == () and res.unknown == ()
     (p,) = res.proposals
     assert (p.kind, p.txn_id, p.row_ids, p.total) == ('card_bundle', 't1', ('a', 'b', 'c'), 58000)
-    assert p.note == 'card payment covers these card-funded rows ($580.00 of $600.00); dated after the payment'
+    assert p.note == 'card payment covers these rows ($580.00 of $600.00); dated after the payment'
     a = apply(b, res, {'P1': 'clear'}, today=TODAY)
     assert all(r.state is RowState.CLEARED for r in a.budget.rows)
 
