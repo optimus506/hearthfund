@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-09
+
 ### Added
 - **What's new after an upgrade.** The first time each person opens a page after the server is upgraded, a
   window shows the release notes of every version since the one they last saw (at most five). **Got it** puts
