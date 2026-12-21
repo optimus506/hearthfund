@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.7.2 - 2026-12-21
+
 ### Changed
 - **Each pay period on Bills reads top to bottom.** The box opens with the pay and the balance with that pay in,
   lists everything going in and out, and closes with its own **Ending balance** bar. Money that was counted but not
