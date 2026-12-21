@@ -31,6 +31,7 @@ class BalancePoint:
     order_date: date
     amount: Cents
     balance: Cents
+    transfer: bool = False      # a "Move to <card>" item standing for rows counted 0 on their own dates (D-087)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,16 +92,20 @@ def compute(budget: Budget, *, today: date, include_expected: bool = True, whati
         virtual += [(e.label, e.amount if e.direction == 'out' else -e.amount, e.date)
                     for e in budget.expected if e.status == 'open']
     virtual += [(w.label, w.amount if w.direction == 'out' else -w.amount, w.date) for w in whatifs]
+    transfer_keys: set[tuple[date, int, int, str, int]] = set()
     for n, (label, amount, when) in enumerate(virtual):
         od = max(when, budget.as_of)
-        items.append(((od, 1, 0, label, n), None, label, when, od, amount))
+        vkey = (od, 1, 0, label, n)
+        if n < len(to_card):                                    # the moves to a card come first in `virtual`
+            transfer_keys.add(vkey)
+        items.append((vkey, None, label, when, od, amount))
     items.sort(key=lambda x: x[0])
 
     balance = budget.start_balance
     points: list[BalancePoint] = []
-    for _, row_id, label, due, od, amount in items:
+    for sort_key, row_id, label, due, od, amount in items:
         balance -= amount
-        points.append(BalancePoint(row_id, label, due, od, amount, balance))
+        points.append(BalancePoint(row_id, label, due, od, amount, balance, sort_key in transfer_keys))
 
     start = budget.start_balance
     if points:

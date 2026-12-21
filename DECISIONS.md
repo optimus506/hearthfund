@@ -1625,3 +1625,12 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** start the total on the first date every account has a balance: hides the older history and
   "since the start" would rarely show anything. Compare only the accounts held at the period start: drops the
   new accounts' own change after they were added.
+
+## D-129 A pay period on Bills adds up from its first line to its ending balance (2026-12-21)
+- **Decision:** The group's header has the pay and the balance with it in; the ending balance is a bar of its own
+  after the last line. Everything the forecast counts between the two is a line: bills, expected items, fund
+  set-asides and payments, plus one line per card bucket and one for the holds, which keep their own groups above.
+  A "Move to <card>" line sums rows that are listed, and says it is not extra. The group before the first pay
+  shows whenever something is counted in it.
+- **Why:** the owner wants to check the math by eye, and bucket and hold money left the balance without a line.
+- **Alternatives:** both balances in the header (1.7.0): the end came before what led to it.

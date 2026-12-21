@@ -187,9 +187,39 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
             'credit_cards': [{'id': a.id, 'name': a.name} for a in budget.accounts
                              if a.kind is AccountKind.CREDIT_CARD],
             'buckets': buckets(budget, today=today),
-            # per payday group: the balance once the pay is in, just before the next pay, and the low
-            'stretches': {x.pay_id or '': {'start': x.start, 'end': x.end, 'low': x.low}
+            # per payday group: the balance once the pay is in, just before the next pay, the low, and what is
+            # counted between them besides the listed rows, so the group adds up (D-129)
+            'stretches': {x.pay_id or '': {'start': x.start, 'end': x.end, 'low': x.low,
+                                           'extras': stretch_extras(x, budget, today)}
                           for x in paydays.stretches(budget, f)}}
+
+
+def stretch_extras(x: paydays.Stretch, budget: Budget, today: date) -> list[J]:
+    """What a payday group counts that is not one of its listed rows (D-129): the holds, each card's bucket, and the
+    forecast's own items (set-asides, fund payments, expected items). `amount` is money out, negative is money in.
+    A move to a card (D-087) is left out: the rows it stands for are listed with their amounts."""
+    rows = {r.id: r for r in budget.rows}
+    by_id = budget.series_by_id()
+    names = card_names(budget)
+    holds: list[LedgerRow] = []
+    cards: dict[str, list[LedgerRow]] = {}
+    items: list[J] = []
+    for p in x.points:
+        r = rows.get(p.row_id or '')
+        if r is None:
+            if not p.transfer:
+                items.append({'kind': 'item', 'label': p.label, 'amount': p.amount, 'date': iso(p.due_date),
+                              'names': []})
+        elif r.hold:
+            holds.append(r)
+        elif cardbucket.is_item(r, by_id, today):
+            cards.setdefault(r.card or '', []).append(r)
+
+    def group(kind: str, label: str, rs: list[LedgerRow]) -> J:
+        return {'kind': kind, 'label': label, 'amount': sum(r.amount for r in rs), 'date': None,
+                'names': list(dict.fromkeys(r.name for r in rs))}
+    return [*([group('holds', 'On hold', holds)] if holds else []),
+            *(group('bucket', 'Already on ' + names.get(c, c), rs) for c, rs in cards.items()), *items]
 
 
 def buckets(budget: Budget, *, today: date) -> list[J]:
