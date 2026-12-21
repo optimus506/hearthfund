@@ -44,6 +44,10 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   amber below the cushion and red below $0. It replaces "Balance after", which counted only up to the last bill.
   `get_paydays` (and `GET /api/v1/paydays`) gives each period's `balance_start` too.
 
+### Fixed
+- **Image:** the account tools (shadow-utils: `login.defs`, `passwd`) in the image are upgraded to Debian's fixed
+  version (CVE-2026-150246).
+
 ## 1.6.0 - 2026-12-09
 
 ### Added
