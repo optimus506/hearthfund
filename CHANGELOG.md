@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.7.1 - 2026-12-21
+
 ### Fixed
 - **Investments: an added account is no longer growth.** The total's change over a quarter, a year and since the
   start counted an account's first balance as a gain, so adding a retirement plan with one recent statement next
