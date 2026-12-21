@@ -35,7 +35,10 @@ def test_accounts_balances_and_the_summary(admin):
     assert d['total'] == 1650000 and d['as_of'] == '2029-02-01'
     assert d['series'] == [['2028-03-01', 1000000], ['2028-09-01', 1050000], ['2029-02-01', 1150000],
                            ['2029-03-01', 1650000]]
-    assert d['change']['all']['amount'] == 650000
+    # the Brokerage's $5,000 was added today: no part of the change (D-128)
+    assert (d['change']['all']['amount'], d['change']['all']['joined']) == (150000, 500000)
+    assert d['moves'] == [{'id': a, 'name': 'Retirement plan', 'on': '2028-03-01', 'amount': 1000000, 'added': True},
+                          {'id': b, 'name': 'Brokerage', 'on': '2029-03-01', 'amount': 500000, 'added': True}]
     # rename; take a mistyped balance out; the last one cannot go
     assert admin.api('PUT', '/investments/%s' % a, {'name': 'Plan at work', 'notes': ''}).status_code == 200
     assert admin.api('DELETE', '/investments/%s/balance/2029-02-01' % a).status_code == 200

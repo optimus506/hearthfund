@@ -1610,3 +1610,18 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   Recurring holds (user: one-off only). Money-in holds (user: money out only). Counting a hold in budget vs actual
   in the month it was made (user: the month it is paid). The name "earmark" (user: hold, like a bank hold; "set
   aside" belongs to sinking funds).
+
+## D-128 The total's change on Investments leaves out accounts added or emptied (2026-12-21)
+- **Decision:** Amends D-102 for the total only. Over a period, the total's change is the newest total less the
+  total at the period start, less the balance each account brought when it was added in the period (its first
+  balance, or a balance after $0), plus the balance each account had before it dropped to $0 in the period. The
+  percentage is of the start plus what was added. An account's own change, and money paid in or taken out of an
+  account that stays, count as before. "Since the start" keeps its start. The page says under a figure what it
+  leaves out, and the total chart marks each add and drop with a dot; the API gives `joined`, `left` and `moves`.
+- **Why:** households add accounts with the history they have: years of bank exports beside one broker
+  statement. Counting a first balance as growth showed gains of thousands of percent. Treating a drop to $0 as
+  leaving makes a rollover from one account to another net out; the owner chose this knowing a real withdrawal
+  that empties an account is left out too.
+- **Alternatives:** start the total on the first date every account has a balance: hides the older history and
+  "since the start" would rarely show anything. Compare only the accounts held at the period start: drops the
+  new accounts' own change after they were added.

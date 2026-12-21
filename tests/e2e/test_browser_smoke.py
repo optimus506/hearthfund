@@ -15,7 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -521,6 +521,21 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.fill('#gTarget', '2000.00')
         page.click('#goalForm button[type=submit]')
         page.wait_for_selector('#goalList .goalrow >> text=Car fund')
+
+        # Investments (D-128): an account added today is no gain; the figure says so and the chart marks it
+        page.goto(h + '/investments')
+        for name, bal, on in (('Savings', '1000.00', date.today() - timedelta(days=400)),
+                              ('Retirement', '50000.00', None)):
+            page.fill('#iName', name)
+            page.fill('#iBal', bal)
+            if on:
+                page.fill('#iAsOf', on.isoformat())
+            page.click('#iSave')
+            page.wait_for_selector('#invTable >> text=' + name)
+        page.wait_for_selector('#invKpis >> text=Leaves out 1 account added')
+        assert 'Since the start\n$0.00\n' in page.inner_text('#invKpis')          # not +$50,000
+        assert page.locator('#invChart circle.mark').count() == 1
+        assert 'A dot marks an account added or emptied' in page.inner_text('#invNote')
 
         # starter rules (D-094): a preview, then one button adds them to the end of the list
         page.goto(h + '/rules')

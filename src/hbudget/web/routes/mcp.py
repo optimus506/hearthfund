@@ -156,7 +156,9 @@ TOOLS = [
          'comes from (`bank`: a linked account keeps it; `typed`: entered by hand, `stale` when older than '
          '`stale_after_days`), its `change` over a month, a quarter, a year and since the first balance, the total '
          'and the total by date (`series`). A summary only: a change is the difference between two balances, so it '
-         'includes money paid in or taken out as well as market moves. Not part of the forecast or the debts.',
+         'includes money paid in or taken out as well as market moves. The total\'s change leaves out the balance an '
+         'account brings when it is added and the one it takes when it drops to $0 (`joined`, `left` and `moves` '
+         'on the total\'s change; `moves` at the top lists every one). Not part of the forecast or the debts.',
          'viewer', {}, (), lambda c: v1.op_investments(c)),
     Tool('get_payoff_plan', 'Debt payoff plan', 'When the debts are paid off with the avalanche (highest APR first) or '
          'snowball (smallest balance first) method and an extra amount each month. With no arguments it uses the '

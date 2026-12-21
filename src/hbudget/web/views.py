@@ -262,9 +262,22 @@ def _change(c: inv.Change | None) -> J | None:
     return None if c is None else {'since': iso(c.since), 'was': c.was, 'amount': c.amount, 'pct_bp': c.pct_bp}
 
 
+def _move(m: inv.Move) -> J:
+    return {'id': m.account_id, 'name': m.name, 'on': iso(m.on), 'amount': m.amount, 'added': m.added}
+
+
+def _total_change(c: inv.Change | None) -> J | None:
+    """The total's change also says what it leaves out: accounts added or emptied in the period."""
+    out = _change(c)
+    if c is not None and out is not None:
+        out.update(joined=c.joined, left=c.left, moves=[_move(m) for m in c.moves])
+    return out
+
+
 def investments(s: inv.Summary, sources: dict[str, J], *, today: date) -> J:
     """Money > Investments (D-102): each account's balance and its change over a month, a quarter, a year and since
-    its first balance, and the total by date. `source` is `bank` when a linked account keeps the balance."""
+    its first balance, and the total by date with the accounts added or emptied. The total's change leaves out
+    what those brought or took. `source` is `bank` when a linked account keeps the balance."""
     old = today - timedelta(days=inv.STALE_DAYS)
     return {'accounts': [{'id': a.id, 'name': a.name, 'balance': a.balance, 'as_of': iso(a.as_of), 'notes': a.notes,
                           'source': 'bank' if a.id in sources else 'typed', 'bank': sources.get(a.id),
@@ -272,8 +285,9 @@ def investments(s: inv.Summary, sources: dict[str, J], *, today: date) -> J:
                           'change': {k: _change(c) for k, c in ch},
                           'history': [[iso(d), v] for d, v in a.history]}
                          for a, ch in zip(s.accounts, s.by_account, strict=True)],
-            'total': s.total, 'as_of': iso(s.as_of), 'change': {k: _change(c) for k, c in s.changes},
-            'series': [[iso(d), v] for d, v in s.series], 'stale_after_days': inv.STALE_DAYS}
+            'total': s.total, 'as_of': iso(s.as_of), 'change': {k: _total_change(c) for k, c in s.changes},
+            'series': [[iso(d), v] for d, v in s.series], 'moves': [_move(m) for m in s.moves],
+            'stale_after_days': inv.STALE_DAYS}
 
 
 def _result(r: PayoffResult) -> J:

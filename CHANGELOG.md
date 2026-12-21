@@ -9,6 +9,15 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Fixed
+- **Investments: an added account is no longer growth.** The total's change over a quarter, a year and since the
+  start counted an account's first balance as a gain, so adding a retirement plan with one recent statement next
+  to years of savings history showed thousands of percent. The total's change now leaves out the balance an
+  account brings when it is added and the one it takes when it drops to $0 (a rollover nets out), and says so
+  under the figure ("Leaves out 1 account added"). The chart keeps every account's history and marks each add
+  and drop with a dot. The agent API and MCP `get_investments` give `joined`, `left` and `moves` on the total's
+  change (D-128).
+
 ## 1.7.0 - 2026-12-21
 
 ### Added
