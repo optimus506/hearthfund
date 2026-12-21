@@ -154,9 +154,11 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.goto(h + '/bills')
         page.wait_for_selector('#groups .bill .name')
         assert 'Mortgage' in page.inner_text('#groups')
-        # each payday group shows the balance once the pay is in and just before the next pay
+        # each payday group starts with the balance once the pay is in and closes with the ending balance (D-129)
         heads = page.locator('#groups .ghead .bal').all_inner_texts()
-        assert heads and all('Starts at' in t and 'Ends at' in t for t in heads)
+        assert heads and all('$' in t and 'Ends at' not in t for t in heads)
+        feet = page.locator('#groups .group > .gfoot:last-child').all_inner_texts()
+        assert len(feet) == len(heads) and all('Ending balance' in t and '$' in t for t in feet)
         # a hold (D-127): put on Bills, listed in its own group at the top, then released
         page.click('.holdadd summary')
         page.fill('#holdName', 'Vet visit')

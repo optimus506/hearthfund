@@ -9,6 +9,12 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Changed
+- **Each pay period on Bills reads top to bottom.** The box opens with the pay and the balance with that pay in,
+  lists everything going in and out, and closes with its own **Ending balance** bar. Money that was counted but not
+  listed now has a line: purchases already on a card, holds, and what a sinking fund holds back or pays. So the
+  balance at the top, plus and minus the lines, is the ending balance (D-129).
+
 ## 1.7.1 - 2026-12-21
 
 ### Fixed

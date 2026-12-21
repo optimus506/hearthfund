@@ -279,6 +279,20 @@ $('bulkMark').addEventListener('click', (ev) => bulk('status', { status: $('bulk
 $('bulkDone').addEventListener('click', (ev) => { if (arm(ev.currentTarget, 'Mark ' + state.picked.size + ' done?')) bulk('done', {}, ev.currentTarget); });
 $('bulkRemove').addEventListener('click', (ev) => { if (arm(ev.currentTarget, 'Skip ' + state.picked.size + '?')) bulk('remove', {}, ev.currentTarget); });
 
+// a line for money a payday group counts that is not one of its bills (D-129)
+function extraLine(x, d) {
+  const move = x.kind === 'item' && (d.fund_moves || []).find((m) => m.date === x.date && m.amount === x.amount && x.label.endsWith(': ' + m.name));
+  const expected = x.kind === 'item' && state.expected.some((e) => e.status === 'open' && e.label === x.label && e.date === x.date);
+  const meta = x.kind === 'holds' ? 'Holds above: ' + x.names.join(', ')
+    : x.kind === 'bucket' ? 'In its bucket above, still to come out of checking: ' + x.names.join(', ')
+    : expected ? 'Expected ' + fmtD(x.date) + ' · not in the bank yet'
+    : fmtD(x.date) + ' · sinking fund' + (move && move.account ? ', saved in ' + move.account_name
+      : x.label.startsWith('Set aside: ') ? ', stays in checking but not to be spent' : x.amount < 0 ? ', pays toward its bill' : '');
+  return el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'what' }, el('span', { class: 'name', text: x.label }), el('span', { class: 'meta', text: meta })),
+    el('div', { class: 'right' }, el('span', { class: 'amt num', text: x.amount < 0 ? money(-x.amount, true) : money(x.amount) })));
+}
+
 function renderList() {
   const d = state.data;
   const box = $('groups'); box.replaceChildren();
@@ -292,21 +306,21 @@ function renderList() {
   const gs = groups(d.rows.filter((r) => !r.hold && !r.in_bucket && !r.charge && (r.state !== 'removed' || state.showRemoved || state.justRemoved.has(r.id))));
   if (holds.length || can('editor')) box.append(holdsBox(holds));
   for (const b of d.buckets || []) box.append(bucketBox(b));
-  const pays = gs.filter((g) => g.pay).map((g) => g.pay.order);
+  // money counted before the first pay with no bill listed there (a hold, a card's bucket) still gets its group
+  if (!(gs[0] && !gs[0].pay) && ((d.stretches || {})[''] || { extras: [] }).extras.length) gs.unshift({ pay: null, rows: [] });
   let hidden = 0;
   for (const g of gs) {
     const start = g.pay ? new Date(g.pay.order) : today;
     if (g.pay && start > horizon) { hidden++; continue; }
     // the balance once the pay is in, and just before the next pay comes in, with everything between
-    const sx = (d.stretches || {})[g.pay ? g.pay.id : ''] || { start: d.start, end: d.start, low: d.start };
+    const sx = (d.stretches || {})[g.pay ? g.pay.id : ''] || { start: d.start, end: d.start, low: d.start, extras: [] };
     const tone = (c) => (c < 0 ? 'bad' : c < d.cushion ? 'warn' : '');
     const card = el('section', { class: 'group', 'aria-label': g.pay ? g.pay.name + ' ' + g.pay.due : 'From the checkbook now' });
     card.append(el('div', { class: 'ghead' },
       el('span', { class: 'who' }, g.pay ? g.pay.name + ' · ' + fmtD(g.pay.due) + ' · ' : 'From the checkbook now',
         g.pay ? el('span', { class: 'num', text: money(-g.pay.amount, true) }) : null),
       el('span', { class: 'bal num small' },
-        el('span', { class: 'muted', text: 'Starts at ' + money(sx.start) + ' · ' }),
-        el('span', { class: tone(sx.end) || 'muted', title: 'What is left just before the next pay comes in', text: 'Ends at ' + money(sx.end) }),
+        el('span', { class: 'start', title: g.pay ? 'The balance with this pay in' : 'The balance now', text: money(sx.start) }),
         sx.low < sx.end ? el('span', { class: tone(sx.low) || 'muted', text: ' · low ' + money(sx.low) }) : null)));
     // card-funded rows in this stretch, per card: what to move from checking to the card (#31)
     const toCard = new Map();
@@ -314,24 +328,12 @@ function renderList() {
     for (const [c, rs] of toCard) {
       card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
         el('div', { class: 'what' }, el('span', { class: 'name', text: 'Move to ' + ((d.cards || {})[c] || c) }),
-          el('span', { class: 'meta', text: 'Covers ' + rs.map((r) => r.name).join(', ') })),
-        el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(rs.reduce((a, r) => a + r.amount, 0)) }))));
+          el('span', { class: 'meta', text: 'Not extra: covers ' + rs.map((r) => r.name).join(', ') + ', listed below' })),
+        el('div', { class: 'right' }, el('span', { class: 'amt num muted', text: money(rs.reduce((a, r) => a + r.amount, 0)) }))));
     }
-    const lo = g.pay ? g.pay.order : '0000-00-00';
-    const next = pays.find((p) => p > lo);
-    for (const x of state.expected.filter((x) => x.status === 'open' && x.date >= lo && (!next || x.date < next))) {
-      card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
-        el('div', { class: 'what' }, el('span', { class: 'name', text: x.label }), el('span', { class: 'meta', text: 'Expected ' + fmtD(x.date) + ' · not in the bank yet' })),
-        el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.direction === 'in' ? x.amount : -x.amount, true) }))));
-    }
-    // sinking funds (D-125): the monthly set-asides (or moves to another account) that fall in this stretch
-    for (const x of (d.fund_moves || []).filter((x) => x.date >= lo && (!next || x.date < next))) {
-      card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
-        el('div', { class: 'what' }, el('span', { class: 'name', text: (x.account ? 'Move to ' + x.account_name + ': ' : 'Set aside: ') + x.name }),
-          el('span', { class: 'meta', text: fmtD(x.date) + (x.account ? ' · sinking fund, saved in ' + x.account_name : ' · sinking fund, stays in checking but not to be spent') })),
-        el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.amount) }))));
-    }
-    if (!g.rows.length) card.append(el('div', { class: 'bill' }, el('i', { class: 'stripe' }), el('span', { class: 'meta muted', text: 'No bills in this stretch.' })));
+    // counted here but not one of the rows: listed too, so start, plus and minus the lines, is the ending balance (D-129)
+    for (const x of sx.extras) card.append(extraLine(x, d));
+    if (!g.rows.length && !sx.extras.length) card.append(el('div', { class: 'bill' }, el('i', { class: 'stripe' }), el('span', { class: 'meta muted', text: 'No bills in this stretch.' })));
     // repeating spending lines of one payday fold into one line, "Grocery ×2 · $320.00", opened on tap (#100)
     const folds = new Map();
     for (const r of g.rows) {
@@ -357,6 +359,8 @@ function renderList() {
       }
       card.append(...billRow(r, d));
     }
+    card.append(el('div', { class: 'gfoot' }, el('span', { text: 'Ending balance' }),
+      el('b', { class: 'num ' + tone(sx.end), title: 'What is left just before the next pay comes in', text: money(sx.end) })));
     box.append(card);
   }
   $('more').hidden = hidden === 0;

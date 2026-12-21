@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from hbudget.core.cardbucket import is_item
-from hbudget.core.forecast import Forecast
+from hbudget.core.forecast import BalancePoint, Forecast
 from hbudget.core.ledger import ordered
 from hbudget.core.models import Budget, Cents, Kind, LedgerRow, RowState
 
@@ -80,6 +80,7 @@ class Stretch:
     start: Cents
     end: Cents
     low: Cents
+    points: tuple[BalancePoint, ...] = ()   # what is counted after the pay: start less their amounts is the end
 
 
 def stretches(budget: Budget, f: Forecast) -> list[Stretch]:
@@ -93,7 +94,7 @@ def stretches(budget: Budget, f: Forecast) -> list[Stretch]:
         if p.row_id in pays:
             out.append(Stretch(p.row_id, p.balance, p.balance, p.balance))
         else:
-            out[-1] = Stretch(cur.pay_id, cur.start, p.balance, min(cur.low, p.balance))
+            out[-1] = Stretch(cur.pay_id, cur.start, p.balance, min(cur.low, p.balance), (*cur.points, p))
     return out
 
 
