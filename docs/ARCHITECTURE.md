@@ -458,6 +458,12 @@ is earlier (D-006). Sorting by due date is never correct.
 
 ## 7. Forecast
 
+Sinking funds (`hbudget.core.sinking`, D-125) add virtual items: for a fund in checking, what it holds on the
+balance date ("Set aside: X") and each later 1st-of-month set-aside; for a fund in another account, "Move to
+<account>: X"; and for each open row of the item, the fund's payment ("X fund" or "From <account>: X"), sorted just
+before that row. `sinking.status` walks the item's rows from the fund's start: each cycle saves
+(cost - carry) / set-asides left, pays min(saved, cost), and carries the rest (less any leftovers given back).
+
 `forecast.compute(budget: Budget, *, today: date, include_expected: bool = True, whatifs: Sequence[WhatIf] = (), row_amounts: Mapping[str, Cents] | None = None) -> Forecast`
 
 ```python
@@ -492,6 +498,9 @@ class Forecast:
 - Expected items (`status == "open"`) and what-ifs become virtual points: amount `+a` for out, `-a` for in, placed at
   `order_date = max(item.date, as_of)` after every real row of that date (seq = +inf, then by label). An expected
   item dated in the past therefore hits the balance immediately.
+- A hold (`row.hold`, D-127) sorts before everything else, late rows included, and its point's `order_date` is
+  `as_of`: it counts right after the starting balance whatever its `due_date` (the day it was put on hold).
+  `models.is_late` is false for a hold until its `hold_by` has passed; reconcile ignores the date window for it.
 - Year-end entries are produced for each calendar year from `as_of.year` to `end_date.year`; a year with no points
   carries the previous balance.
 - `forecast.series_for_chart(f: Forecast) -> list[tuple[date, Cents]]` returns one point per date (the last balance
@@ -869,6 +878,13 @@ per recurring item and month (by the row's nominal date), planned = the row's or
 payments + card charges + the clearing posting (a posting that cleared several rows is split by their amounts,
 largest remainder). Cleared with no posting or charge: actual None (`no_record`). Removed: planned, nothing paid.
 Computed from the ledger rows on demand; no table of its own.
+
+Category trends (`hbudget.core.trends.compute(budget, history, card_txns, *, today, months=6) -> Trends`, D-126):
+per month, the card purchases in each category (not the categories with their own rows; deleted ones count as
+Other) against the category's weekly spending lines summed over the weeks that start in the month
+(`cards.spending`), then each spending cap's bank postings against the cap (a weekly cap times the weeks that
+start in the month). A month before the history starts has `spent` None. The current month compares what is spent
+so far with the whole month's budget. On demand; no table.
 
 ### 11.3 Card (`hbudget.core.cards`)
 

@@ -124,6 +124,8 @@ def test_read_endpoints(admin, anon):
     assert tool(anon, t, 'get_goals')['goals'] == []
     assert len(tool(anon, t, 'get_budget_vs_actual', months=3)['budget_vs_actual']['months']) == 3
     assert 'from 1 to 24' in tool(anon, t, 'get_budget_vs_actual', months=30)
+    assert len(tool(anon, t, 'get_category_trends', months=2)['category_trends']['months']) == 2
+    assert 'from 1 to 24' in tool(anon, t, 'get_category_trends', months=0)
     s = get(anon, '/summary', t).json()
     assert {'balance', 'low', 'low_date', 'alerts', 'unscheduled'} <= set(s)
     b = get(anon, '/bills', t, params={'days': 10}).json()
@@ -148,6 +150,9 @@ def test_read_endpoints(admin, anon):
     assert 'checkup' in get(anon, '/checkup', t).json()
     bva = get(anon, '/budget-vs-actual', t, params={'months': 2}).json()['budget_vs_actual']
     assert len(bva['months']) == 2 and {'lines', 'totals', 'variance_pct'} <= set(bva)
+    ct = get(anon, '/category-trends', t, params={'months': 3}).json()['category_trends']
+    assert len(ct['months']) == 3 and ct['current'] == '2029-03-01' and isinstance(ct['lines'], list)
+    assert get(anon, '/category-trends', t, params={'months': 25}).status_code == 400
 
 
 def test_agent_reports(admin, anon):
@@ -299,14 +304,15 @@ def test_mcp_handshake_and_tools(admin, anon):
     assert set(all_tools) - read_tools == {
         'add_expected_item', 'set_bill_status', 'set_expected_item_status', 'change_row_amount', 'add_row',
         'remove_row', 'mark_row_done', 'undo_row_change', 'charge_row_to_card', 'undo_card_charge', 'clear_card_credit',
-        'move_row',
+        'move_row', 'set_hold_date', 'pay_hold_now',
         'upload_bank_export', 'reconcile_preview',
         'reconcile_apply', 'delete_upload', 'set_series_details', 'add_series', 'sync_bank',
         'add_rule', 'update_rule', 'delete_rule',
         'reorder_rules', 'set_series_amount', 'set_series_seasonal', 'update_debt', 'list_changes',
         'set_investment_balance', 'delete_investment', 'set_card_categories',
         'undo_reconciliation', 'set_merchant_category', 'set_purchase_category', 'hide_recurring_charge',
-        'set_bill_note', 'set_bill_labels', 'upload_removal', 'reopen_row', 'restore_from_trash'}
+        'set_bill_note', 'set_bill_labels', 'upload_removal', 'reopen_row', 'restore_from_trash',
+        'set_sinking_fund', 'release_fund'}
     assert 'get_reconciliation' in read_tools
     assert all_tools['get_summary']['annotations']['readOnlyHint'] is True
     assert all_tools['reconcile_preview']['annotations']['readOnlyHint'] is True

@@ -20,6 +20,7 @@ from .models import (
     RuleKind,
     Severity,
     Status,
+    hold_late,
     needs_scheduling,
     row_status,
 )
@@ -89,7 +90,7 @@ def unscheduled(budget: Budget, *, today: date) -> list[LedgerRow]:
     soon = today + timedelta(days=budget.settings.alerts.unscheduled_days)
     by_id = budget.series_by_id()
     return [r for r in sorted(budget.rows, key=lambda r: (r.due_date, r.order_date, r.seq))
-            if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount != 0 and r.due_date <= soon
+            if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount != 0 and r.due_date <= soon and not r.hold
             and not r.card and row_status(r, by_id) is Status.NONE and needs_scheduling(r, by_id)]
 
 
@@ -234,6 +235,10 @@ def evaluate(budget: Budget, forecast: Forecast, *, today: date, recent: Applied
                              % (cap.name, fmt(total), cap.period, fmt(cap.amount), fmt(avg), cap.period),
                              data=(('cap', cap.id),)))
 
+    for r in sorted((r for r in budget.rows if hold_late(r, today)), key=lambda r: (r.hold_by, r.id)):
+        out.append(Alert('hold_late', Severity.WARN, 'The hold %s (%s left) was to be used by %s. Release it to '
+                         'put the money back, or pay it now.' % (r.name, fmt(r.amount), _d(r.hold_by or today)),
+                         r.id))
     for r in unscheduled(budget, today=today):
         out.append(Alert('unscheduled', Severity.WARN, '%s (%d/%d, %s) is due within %d days and not scheduled.'
                          % (r.name, r.due_date.month, r.due_date.day, fmt(r.amount), a.unscheduled_days), r.id))

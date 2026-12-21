@@ -534,3 +534,27 @@ def test_payoff_settings_are_kept_with_the_household(admin, tmp_path):
     assert admin.api('DELETE', '/series/' + sid).status_code == 200
     gone = admin.api('GET', '/payoff').json()
     assert gone['extra_line_missing'] is True and gone['extra_steps'] == []
+
+
+def test_holds_through_the_api(admin):
+    """D-127: a hold has no date, counts first, is never late before its latest date, and can be paid now."""
+    low_before = admin.api('GET', '/summary').json()['low']
+    assert admin.api('POST', '/rows', {'name': 'Vet', 'kind': 'bill', 'amount': 80000, 'hold': True,
+                                       'due': '2029-03-20'}).status_code == 400      # a hold has no date
+    assert admin.api('POST', '/rows', {'name': 'Vet', 'kind': 'bill', 'amount': 80000}).status_code == 400
+    r = admin.api('POST', '/rows', {'name': 'Pay', 'kind': 'income', 'amount': 80000, 'hold': True})
+    assert r.status_code == 400
+    r = admin.api('POST', '/rows', {'name': 'Vet', 'kind': 'bill', 'amount': 80000, 'hold': True,
+                                    'hold_by': '2029-12-31'})
+    assert r.status_code == 200
+    hid = r.json()['id']
+    led = admin.api('GET', '/ledger').json()
+    h = next(x for x in led['rows'] if x['id'] == hid)
+    assert h['hold'] and h['hold_by'] == '2029-12-31' and not h['late'] and h['due'] == led['today']
+    assert admin.api('GET', '/summary').json()['low'] == low_before - 80000
+    assert admin.api('POST', '/rows/%s/hold-by' % hid, {'hold_by': '2000-01-01'}).status_code == 400
+    assert admin.api('POST', '/rows/%s/hold-by' % hid, {'hold_by': None}).status_code == 200
+    assert admin.api('POST', '/rows/%s/pay-now' % hid, {}).status_code == 200
+    h = next(x for x in admin.api('GET', '/ledger').json()['rows'] if x['id'] == hid)
+    assert not h['hold'] and h['hold_by'] is None and h['due'] == led['today']
+    assert admin.api('POST', '/rows/%s/pay-now' % hid, {}).status_code == 400       # no longer a hold

@@ -14,14 +14,31 @@ from typing import Literal
 from . import alerts as alerts_mod
 from . import forecast as fc
 from .cardbucket import add_credit, is_item
-from .ledger import clear_row, generate, horizon_end, order_key, ordered, reduce_row
+from .ledger import change_amount, clear_row, generate, horizon_end, make_hold, order_key, ordered, reduce_row
 from .models import AccountKind, BankTxn, Budget, Kind, LedgerRow, PayeeRule, RowState, RuleKind, Status, row_status
 from .money import Cents, fmt
 from .rules import classify
 
 __all__ = [
-    'CARD_AHEAD_DAYS', 'PICK_MAX', 'Applied', 'Assign', 'AutoMatch', 'ClearedLine', 'Prepared', 'Proposal',
-    'ReconcileError', 'ReconcileResult', 'Tracked', 'Unknown', 'apply', 'assignable', 'match', 'prepare', 'report',
+    'CARD_AHEAD_DAYS',
+    'LEFTOVER_CHOICES',
+    'PICK_MAX',
+    'Applied',
+    'Assign',
+    'AutoMatch',
+    'ClearedLine',
+    'Prepared',
+    'Proposal',
+    'ReconcileError',
+    'ReconcileResult',
+    'Tracked',
+    'Unknown',
+    'apply',
+    'assignable',
+    'match',
+    'move_targets',
+    'prepare',
+    'report',
     'txn_label',
 ]
 
@@ -228,8 +245,9 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
     unknown: list[Unknown] = []
 
     def candidates(targets: Sequence[str], t: BankTxn) -> list[LedgerRow]:
+        # a hold (D-127) has no date: a posting of any date may use it
         c = [r for r in rows if r.id not in claimed and (r.name in targets or r.series_id in targets)
-             and -s.days_before <= (t.posted - r.due_date).days <= s.days_after]
+             and (r.hold or -s.days_before <= (t.posted - r.due_date).days <= s.days_after)]
         return sorted(c, key=lambda r: (r.due_date, order_key(r)))
 
     def same_month(targets: Sequence[str], t: BankTxn) -> LedgerRow | None:
@@ -237,7 +255,7 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
         ym = t.posted.year * 12 + t.posted.month
         for want in (ym, ym + 1):
             c = [r for r in rows if r.id not in claimed and r.amount > 0 and (r.name in targets or r.series_id in
-                 targets) and r.due_date.year * 12 + r.due_date.month == want]
+                 targets) and (r.hold or r.due_date.year * 12 + r.due_date.month == want)]
             if c:
                 return min(c, key=lambda r: (abs((r.due_date - t.posted).days), order_key(r)))
         return None
@@ -285,7 +303,7 @@ def match(budget: Budget, prepared: Prepared) -> ReconcileResult:
     for t, rule in sorted(allowance, key=lambda x: (x[0].posted, x[0].file_index, x[0].id)):
         month = (t.posted.year, t.posted.month)
         pool = [r for r in rows if r.id not in claimed and r.amount > 0 and (r.name in rule.targets or r.series_id
-                in rule.targets) and (r.due_date.year, r.due_date.month) >= month]
+                in rule.targets) and (r.hold or (r.due_date.year, r.due_date.month) >= month)]
         pool.sort(key=lambda r: (r.due_date, order_key(r)))
         if not pool:
             names = ', '.join(target_name(x) for x in rule.targets) or rule.name
@@ -478,8 +496,9 @@ def assignable(budget: Budget, result: ReconcileResult) -> dict[str, tuple[str, 
         rule = classify(t, budget.rules)
         card = rule.card if rule is not None and rule.kind is RuleKind.CARD else None
         own = {i for p in result.proposals if p.txn_id == t.id for i in p.row_ids}
-        near = [r for r in rows if r.id in own or -PICK_BEFORE <= (r.due_date - t.posted).days <= PICK_AFTER]
-        near.sort(key=lambda r: (r.id not in own, card is None or r.card != card,
+        # holds (D-127) have no date: always offered, right after the line's own rows
+        near = [r for r in rows if r.id in own or r.hold or -PICK_BEFORE <= (r.due_date - t.posted).days <= PICK_AFTER]
+        near.sort(key=lambda r: (r.id not in own, not r.hold, card is None or r.card != card,
                                  abs((r.due_date - t.posted).days), r.due_date, order_key(r)))
         out[t.id] = tuple(r.id for r in near[:PICK_MAX])
     return out
@@ -533,9 +552,15 @@ def _check_assign(budget: Budget, result: ReconcileResult, accept: Mapping[str, 
 
 # ---------------------------------------------------------------- apply
 
-def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, Literal['clear', 'reduce']], *,
-          today: date, assign: Mapping[str, Assign] | None = None) -> Applied:
+LEFTOVER_CHOICES = ('clear', 'hold', 'move')
+
+
+def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, str], *,
+          today: date, assign: Mapping[str, Assign] | None = None, move_to: Mapping[str, str] | None = None) -> Applied:
+    """`accept`: per proposal, clear or reduce; an allowance's leftover (D-127) is released (clear), kept as a hold
+    (hold) or added to the open row `move_to[pid]` names (move)."""
     assign = assign or {}
+    move_to = move_to or {}
     by_pid = {p.id: p for p in result.proposals}
     bad = [pid for pid in accept if pid not in by_pid]
     if bad:
@@ -544,6 +569,12 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, Literal[
     if len(set(groups)) < len(groups):
         raise ValueError('two accepted proposals use the same bank transaction; pick one')
     for pid, how in accept.items():
+        if by_pid[pid].kind == 'leftover':
+            if how not in LEFTOVER_CHOICES:
+                raise ValueError('%s: release the leftover, keep it as a hold or move it to another row' % pid)
+            if how == 'move':
+                _check_move(budget, by_pid[pid], move_to.get(pid))
+            continue
         if how not in ('clear', 'reduce'):
             raise ValueError('%s: choose clear or reduce' % pid)
         if how == 'reduce' and not by_pid[pid].can_reduce:
@@ -569,8 +600,20 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, Literal[
         p, how = by_pid[pid], accept[pid]
         if p.kind == 'leftover':
             r = next(x for x in b.rows if x.id == p.row_ids[0])
+            rest = r.amount
             b = clear_row(b, r.id, None, result.prepared.through)
-            cleared.append(ClearedLine(r.id, r.name, r.due_date, r.amount, '', 'released %s' % pid))
+            if how == 'hold':
+                # kept as a hold (D-127): it counts first until it is spent or released
+                hold_id = r.id + ':hold'
+                b = make_hold(b, hold_id, '%s (left from %s)' % (r.name, r.due_date.strftime('%B')), rest,
+                              result.prepared.through)
+                cleared.append(ClearedLine(r.id, r.name, r.due_date, rest, '', 'kept as a hold %s' % pid))
+            elif how == 'move':
+                target = next(x for x in b.rows if x.id == move_to[pid])
+                b = change_amount(b, target.id, target.amount + rest)
+                cleared.append(ClearedLine(r.id, r.name, r.due_date, rest, '', 'moved to %s %s' % (target.name, pid)))
+            else:
+                cleared.append(ClearedLine(r.id, r.name, r.due_date, rest, '', 'released %s' % pid))
             continue
         t = txns[p.txn_id]
         if p.kind == 'expected':
@@ -626,6 +669,29 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, Literal[
     applied = Applied(b, tuple(cleared), still, before, after, '', result,
                       tuple((pid, accept[pid]) for pid in sorted(accept)), budget, tuple(assigned))
     return replace(applied, report_md=report(applied, dry_run=False, today=today))
+
+
+def _check_move(budget: Budget, p: Proposal, target: str | None) -> None:
+    """An allowance's leftover moved to another row (D-127): it must be an open money-out row that is not a card
+    charge, and not the leftover's own row."""
+    r = next((x for x in budget.rows if x.id == target), None)
+    if r is None or r.state is not RowState.OPEN or r.kind is Kind.INCOME or r.amount < 0 or r.charge is not None:
+        raise ValueError('%s: choose an open bill or spending row to move the leftover to' % p.id)
+    if r.id in p.row_ids:
+        raise ValueError('%s: the leftover cannot move to its own row' % p.id)
+
+
+def move_targets(budget: Budget, p: Proposal, *, limit: int = 30) -> tuple[str, ...]:
+    """Where an allowance's leftover may move (D-127): the open money-out rows from its month on, the same item's
+    next rows first, then holds, then by date."""
+    src = next((r for r in budget.rows if r.id in p.row_ids), None)
+    if src is None:
+        return ()
+    rows = [r for r in budget.rows if r.state is RowState.OPEN and r.kind is not Kind.INCOME and r.amount >= 0
+            and r.charge is None and r.id != src.id and (r.hold or r.due_date >= src.due_date.replace(day=1))]
+    rows.sort(key=lambda r: (not (src.series_id and r.series_id == src.series_id), not r.hold, r.due_date,
+                             order_key(r)))
+    return tuple(r.id for r in rows[:limit])
 
 
 # ---------------------------------------------------------------- report

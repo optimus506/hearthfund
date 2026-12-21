@@ -56,6 +56,7 @@ function edit(s) {
   $('sCadence').value = c.cadence === 'monthly' && PRESETS.includes(c.interval) ? 'monthly:' + c.interval : c.cadence; $('sStart').value = c.start; $('sEnd').value = c.end || ''; $('sInterval').value = c.interval;
   $('sDay').value = c.day || ''; $('sDays').value = (c.days || []).join(','); $('sMonth').value = c.month || ''; $('sWeekend').value = c.weekend;
   $('sFunded').value = s.funded_by || ''; $('sStatus').value = s.status; $('sCard').value = s.card || ''; $('sGroup').value = s.group || '';
+  editing = s; fundShow(s.fund);
   hint(); $('sActive').checked = s.active; $('sNotes').value = s.notes || ''; $('sLabels').value = (s.labels || []).join(', '); $('sNoSchedule').checked = !!s.no_schedule; setParts(s.parts || []); $('sSave').textContent = 'Save changes'; $('sCancel').hidden = false; $('sName').focus();
   // the debt this item pays down (#97); an item with none is pre-filled with the debt of the same name
   const same = !s.debt && s.kind === 'bill' ? debts.find((a) => norm(a.name) === norm(s.name)) : null;
@@ -84,9 +85,68 @@ function fillDebts() {
 function reset() {
   for (const f of fields) { const n = $(f); if (n.type === 'checkbox') n.checked = true; else if (n.tagName !== 'SELECT') n.value = ''; }
   $('sKind').value = 'bill'; $('sCadence').value = 'monthly'; $('sWeekend').value = 'none'; $('sStatus').value = 'none'; $('sFunded').value = '';
+  editing = null; fundShow(null);
   $('sInterval').value = '1'; $('sNoSchedule').checked = false; setParts([]); hint(); $('sSave').textContent = 'Add'; $('sCancel').hidden = true; $('sDebt').value = ''; $('sDebtHint').hidden = true;
 }
 $('sCancel').addEventListener('click', reset);
+
+// sinking fund (D-125): only for a cost that comes round yearly or every few months
+let editing = null, savers = [];
+function fundable() {
+  const [cad, n] = cadence();
+  return $('sKind').value !== 'income' && (cad === 'yearly' || (cad === 'monthly' && Number(n || $('sInterval').value) >= 2));
+}
+function fundShow(f) {
+  $('sFundWhere').replaceChildren(el('option', { value: '', text: 'Checking (set aside)' }),
+    ...savers.map((a) => el('option', { value: a.id, text: a.name })));
+  $('sFund').checked = !!f; $('sFundWhere').value = (f && f.account) || ''; $('sFundOpening').value = '';
+  fundToggle(); fundPreview();
+}
+function fundToggle() {
+  const ok = fundable();
+  $('sFundBox').hidden = !ok;
+  $('sFundWhereBox').hidden = !ok || !$('sFund').checked;
+  $('sFundOpeningBox').hidden = !ok || !$('sFund').checked || !!(editing && editing.fund);   // only when it starts
+}
+for (const id of ['sFund', 'sKind', 'sCadence', 'sInterval']) $(id).addEventListener('change', fundToggle);
+// what the fund would do with the dates and amount as typed (nothing is saved): catches a first date that is
+// really the start of saving rather than the day the bill is paid
+let previewTimer = 0, previewSeq = 0;
+function fundPreview() {
+  clearTimeout(previewTimer);
+  const box = $('sFundPreview');
+  if (!fundable() || !$('sFund').checked) { box.hidden = true; return; }
+  previewTimer = setTimeout(async () => {
+    const body = formBody(), seq = ++previewSeq;
+    if (!(body.amount >= 0) || !body.schedule.start) { box.hidden = true; return; }
+    const opening = $('sFundOpening').value.trim() ? toCents($('sFundOpening').value) : 0;
+    try {
+      const p = await api('POST', '/funds/preview', { ...body, series_id: $('sId').value || null, opening: opening >= 0 ? opening : 0, account: $('sFundWhere').value || null });
+      if (seq !== previewSeq) return;
+      box.classList.remove('warn');
+      if (!p.ok) { box.hidden = true; return; }
+      if (!p.due) box.textContent = 'No date falls within the forecast yet, so there is nothing to save for.';
+      else if (p.saved >= p.target) box.textContent = 'Already saved in full for the ' + money(p.target) + ' due ' + longD(p.due) + '.';
+      else if (!p.count) { box.textContent = 'Due ' + longD(p.due) + ': too soon to save monthly, so this one is paid in full (' + money(p.target - p.saved) + ' from checking); saving starts for the one after. If that is not the day the bill is paid, change the first date.'; box.classList.add('warn'); }
+      else box.textContent = 'Sets aside about ' + money(p.monthly) + ' on the 1st of each month, ' + longD(p.first_on) + (p.count > 1 ? ' to ' + longD(p.last_on) : '') + ' (' + p.count + (p.count === 1 ? ' time' : ' times') + '), for the ' + money(p.target) + ' due ' + longD(p.due) + '.';
+      box.hidden = false;
+    } catch { box.hidden = true; }
+  }, 300);
+}
+for (const id of ['sFund', 'sKind', 'sCadence', 'sInterval', 'sStart', 'sEnd', 'sDay', 'sMonth', 'sAmount', 'sFundOpening', 'sFundWhere', 'sWeekend']) {
+  $(id).addEventListener('input', fundPreview); $(id).addEventListener('change', fundPreview);
+}
+async function saveFund(id) {
+  const had = editing && editing.id === id ? editing.fund : null;
+  const want = fundable() && $('sFund').checked;
+  const path = '/series/' + encodeURIComponent(id) + '/fund';
+  if (!want) { if (had) await api('DELETE', path); return; }
+  const account = $('sFundWhere').value || null;
+  if (had && (had.account || null) === account) return;
+  const opening = $('sFundOpening').value.trim() ? toCents($('sFundOpening').value) : 0;
+  if (!(opening >= 0)) throw new Error('"Already saved" is an amount like 150 or 25.50.');
+  await api('PUT', path, { opening, account });
+}
 
 // the breakdown (D-118): named parts of the amount; the amount stays the budget, the total shows what is left
 function partRow(p) {
@@ -120,22 +180,28 @@ $('sPartAdd').addEventListener('click', () => {
   $('sParts').append(row); partsSum(); row.querySelector('.part-name').focus();
 });
 $('sAmount').addEventListener('input', partsSum);
-$('seriesForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
+function formBody() {
   const amount = toCents($('sAmount').value);
   const num = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
-  const body = { name: $('sName').value.trim(), kind: $('sKind').value, amount,
+  return { name: $('sName').value.trim(), kind: $('sKind').value, amount,
     schedule: { cadence: cadence()[0], start: $('sStart').value, end: $('sEnd').value || null, interval: num('sInterval') || 1,
       day: num('sDay'), days: $('sDays').value.trim() ? $('sDays').value.split(',').map((x) => Number(x.trim())) : null, month: num('sMonth'), weekend: $('sWeekend').value },
     funded_by: $('sFunded').value || null, status: $('sStatus').value, card: $('sCard').value.trim() || null, debt: $('sDebt').value || null, group: $('sGroup').value.trim() || null, active: $('sActive').checked,
     notes: $('sNotes').value.trim(), labels: labelList($('sLabels').value), no_schedule: $('sNoSchedule').checked, parts: readParts() };
+}
+$('seriesForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = formBody(), amount = body.amount;
   const form = e.target;
   if (!body.name || !(amount >= 0) || !body.schedule.start) { say(form, 'Enter a name, a positive amount and a start date.', 'err'); return; }
   if (body.parts.some((p) => !(p.amount >= 0))) { say(form, 'A part\'s amount is a number like 100 or 25.50.', 'err'); return; }
   if (body.parts.some((p) => !p.name && p.amount)) { say(form, 'Give each part with an amount a name.', 'err'); return; }
   try {
     const id = $('sId').value;
-    await busy(submitter(e), () => (id ? api('PUT', '/series/' + encodeURIComponent(id), body) : api('POST', '/series', body)));
+    await busy(submitter(e), async () => {
+      const r = await (id ? api('PUT', '/series/' + encodeURIComponent(id), body) : api('POST', '/series', body));
+      await saveFund(id || r.id);
+    });
     reset(); say(form, 'Saved. Future rows were updated.', 'ok'); await load();
   } catch (err) { say(form, err.message, 'err'); }
 });
@@ -248,6 +314,7 @@ async function load() {
   series = sr.series;
   $('sLabelsKnown').replaceChildren(...[...new Set(series.flatMap((s) => s.labels || []))].sort().map((t) => el('option', { value: t })));
   debts = ac.accounts.filter((a) => !['checking', 'savings', 'investment'].includes(a.kind));
+  savers = ac.accounts.filter((a) => ['savings', 'investment'].includes(a.kind));
   fillDebts(); render(); loadSummary();
 }
 reset();
@@ -255,4 +322,7 @@ load().then(() => {
   const m = /^#suggest\/(.+)$/.exec(location.hash);
   const s = m && series.find((x) => x.id === decodeURIComponent(m[1]));
   if (s && !s.cycle_amounts.length) openSuggest(s);
+  const e = /^#edit\/(.+)$/.exec(location.hash);                      // from Goals: a fund that cost more
+  const it = e && series.find((x) => x.id === decodeURIComponent(e[1]));
+  if (it && can('editor')) edit(it);
 }).catch((e) => say(msg, e.message, 'err'));

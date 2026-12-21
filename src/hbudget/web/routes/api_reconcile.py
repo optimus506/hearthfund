@@ -261,12 +261,18 @@ AssignMap = dict[Annotated[str, Field(max_length=120)],
                  AssignBody | Annotated[list[RowId], Field(max_length=reconcile.PICK_MAX)]]
 
 
+# per proposal: clear or reduce; an allowance's leftover: clear (release), hold or move (D-127)
+AcceptMap = dict[Annotated[str, Field(max_length=20)], Literal['clear', 'reduce', 'hold', 'move']]
+# a leftover proposal accepted with move: the open row it goes to
+MoveMap = dict[Annotated[str, Field(max_length=20)], RowId]
+
+
 class ApplyBody(Body):
     upload_id: Annotated[str, Field(max_length=60)]
     fingerprint: Annotated[str, Field(max_length=64)] | None = None
-    accept: dict[Annotated[str, Field(max_length=20)], Literal['clear', 'reduce']] = Field(default_factory=dict,
-                                                                                          max_length=200)
+    accept: AcceptMap = Field(default_factory=dict, max_length=200)
     assign: AssignMap = Field(default_factory=dict, max_length=200)
+    move_to: MoveMap = Field(default_factory=dict, max_length=200)
 
 
 def to_assign(raw: Mapping[str, Any] | None) -> dict[str, reconcile.Assign]:
@@ -326,7 +332,7 @@ def preview(m: Member, upload_id: str) -> dict[str, Any]:
 
 
 def apply(m: Member, upload_id: str, fp: str | None, accept: dict[str, Any],
-          assign: Mapping[str, Any] | None = None) -> dict[str, Any]:
+          assign: Mapping[str, Any] | None = None, move_to: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Apply a dry run, all or nothing: 409 when the budget or the proposals changed since the preview. `assign`
     is the person's own choice of rows for a bank line (ApplyBody.assign, already validated)."""
     chosen = to_assign(assign)
@@ -339,7 +345,7 @@ def apply(m: Member, upload_id: str, fp: str | None, accept: dict[str, Any],
         unknown = [k for k in accept if k not in ids]
         if unknown:
             raise ApiError(400, 'unknown_proposal', 'Unknown proposal id(s): %s.' % ', '.join(sorted(unknown)))
-        applied = core(lambda: reconcile.apply(b, result, accept, today=m.today, assign=chosen))
+        applied = core(lambda: reconcile.apply(b, result, accept, today=m.today, assign=chosen, move_to=move_to))
         report = reconcile.report(applied, dry_run=False, today=m.today)
         repo.edit_budget(m.conn, m.hid, lambda _b: applied.budget, user_id=m.user_id, action='reconcile.apply',
                          row_id=upload_id, expected_version=version)
@@ -393,11 +399,15 @@ def _undo_data(before: Budget, after: Budget) -> dict[str, Any]:
     """What undoing a reconciliation puts back: the rows it changed (as they were and as it left them), the
     checkbook balance and dates, and the expected items it marked done."""
     old = {r.id: repo.row_rec(r) for r in before.rows}
+    after_rows = {r.id: r for r in after.rows}
     new = {r.id: repo.row_rec(r) for r in after.rows}
     changed = sorted(i for i in old if i in new and old[i] != new[i])
+    # holds made from an allowance's leftover (D-127); rows the rolling horizon added are left alone
+    added = sorted(i for i in new if i not in old and after_rows[i].hold)
     done = sorted(e.id for e in after.expected if e.status == 'done'
                   and any(x.id == e.id and x.status != 'done' for x in before.expected))
     return {'rows_before': [old[i] for i in changed], 'rows_after': [new[i] for i in changed],
+            'rows_added': [new[i] for i in added],
             'start_balance': before.start_balance, 'as_of': views.iso(before.as_of),
             'last_reconciled_through': views.iso(before.last_reconciled_through), 'expected_done': done,
             'balance_after': after.start_balance, 'as_of_after': views.iso(after.as_of),
@@ -423,7 +433,7 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
                                            'so it cannot be undone. Fix the rows by hand.')
         b = load(m)
         now = {r.id: repo.row_rec(r) for r in b.rows}
-        moved = [x['name'] for x in data['rows_after'] if now.get(x['id']) != x]
+        moved = [x['name'] for x in (*data['rows_after'], *data.get('rows_added', ())) if now.get(x['id']) != x]
         if moved:
             raise ApiError(409, 'changed', 'These rows changed after the reconciliation: %s. Undo those changes '
                                            'first.' % ', '.join(sorted(set(moved))[:10]))
@@ -438,13 +448,15 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
             raise ApiError(409, 'changed', 'The credit on %s was used or changed after the reconciliation. Undo those '
                                            'card charges first.' % ', '.join(moved))
         put = {x['id']: repo.row_from(x) for x in data['rows_before']}
+        drop = {x['id'] for x in data.get('rows_added', ())}
         done = set(data['expected_done'])
 
         def fn(cur: Budget) -> Budget:
             accounts = tuple(replace(a, moved_ahead=credit_before.get(a.id, a.moved_ahead))
                              if a.id in credit_before and credit_before[a.id] != credit_after.get(a.id) else a
                              for a in cur.accounts)
-            return replace(cur, rows=tuple(put.get(r.id, r) for r in cur.rows), start_balance=data['start_balance'],
+            return replace(cur, rows=tuple(put.get(r.id, r) for r in cur.rows if r.id not in drop),
+                           start_balance=data['start_balance'],
                            accounts=accounts,
                            as_of=date.fromisoformat(data['as_of']),
                            last_reconciled_through=date.fromisoformat(data['last_reconciled_through'])
@@ -527,7 +539,8 @@ async def reconcile_preview(body: PreviewBody, request: Request, m: Editor) -> d
 
 @router.post('/reconcile/apply')
 async def reconcile_apply(body: ApplyBody, request: Request, m: Editor) -> dict[str, Any]:
-    return await time_limited(request, lambda: apply(m, body.upload_id, body.fingerprint, body.accept, body.assign))
+    return await time_limited(request, lambda: apply(m, body.upload_id, body.fingerprint, body.accept, body.assign,
+                                                     body.move_to))
 
 
 @router.get('/reconciliations')

@@ -34,10 +34,13 @@ from hbudget.core import forecast as fc
 from hbudget.core import goals as goals_mod
 from hbudget.core import labels as label_rules
 from hbudget.core import milestones as milestones_mod
+from hbudget.core import money as money_mod
 from hbudget.core import parts as part_rules
 from hbudget.core import recap as recap_mod
+from hbudget.core import sinking as sinking_mod
 from hbudget.core import suggest as suggest_mod
 from hbudget.core import trash as trash_mod
+from hbudget.core import trends as trends_mod
 from hbudget.core.dates import add_months
 from hbudget.core.dates import week_start as ledger_week_start
 from hbudget.core.models import (
@@ -115,7 +118,9 @@ UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Mar
               'row.note': 'Note on', 'row.labels': 'Labels on', 'row.move': 'Moved', 'row.undo': 'Undid the change to',
               'series.edit': 'Changed', 'series.status': 'Status of', 'series.seasonal': 'Seasonal amounts for',
               'series.details': 'Changed', 'row.charge': 'Charged to a card:', 'row.uncharge': 'Took back the card '
-              'charge on', 'card.credit.clear': 'Counted the card credit as a debt payment'}
+              'charge on', 'card.credit.clear': 'Counted the card credit as a debt payment',
+              'series.fund': 'Sinking fund for', 'series.fund.release': 'Gave back the leftover of',
+              'row.hold_by': 'Latest date of', 'row.pay_now': 'Pay now:'}
 
 
 def undo_label(action: str, b: Budget, row_id: str | None) -> str:
@@ -259,7 +264,8 @@ def goals_json(b: Budget, today: date) -> dict[str, Any]:
                        'saved': p.goal.saved, 'by': views.iso(p.goal.by), 'monthly_needed': p.monthly_needed,
                        'months_left': p.months_left, 'done_on': views.iso(p.done_on)}
                       for p in goals_mod.progress(b, today=today)],
-            'monthly_bills': goals_mod.monthly_bills(b, today=today), 'debt': goals_mod.total_debt(b.accounts)}
+            'monthly_bills': goals_mod.monthly_bills(b, today=today), 'debt': goals_mod.total_debt(b.accounts),
+            **views.funds(b, today)}
 
 
 @router.get('/goals')
@@ -336,6 +342,7 @@ def put_celebrate(body: CelebrateBody, m: Editor) -> dict[str, Any]:
 CHANGE_WORDS = {
     'row.change': 'changed the amount of', 'row.remove': 'removed', 'row.undo': 'undid a change to',
     'row.status': 'marked', 'row.add': 'added', 'row.move': 'moved', 'row.note': 'wrote a note on',
+    'row.hold_by': 'changed the latest date of', 'row.pay_now': 'moved a hold to today:',
     'rows.bulk.change': 'changed several rows',
     'rows.bulk.remove': 'removed several rows', 'rows.bulk.status': 'marked several rows',
     'series.add': 'added', 'series.edit': 'changed', 'series.delete': 'deleted',
@@ -411,7 +418,7 @@ def get_checkin(request: Request, m: Viewer) -> dict[str, Any]:
     by_id = b.series_by_id()
     end = m.today + timedelta(days=CHECKIN_DUE_DAYS)
     due = [views.row(r, by_id, None, today=m.today) for r in ledger.ordered(b.rows)
-           if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount > 0 and r.due_date <= end
+           if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount > 0 and r.due_date <= end and not r.hold
            and models.row_status(r, by_id) is Status.NONE and models.needs_scheduling(r, by_id)]
     return {
         'week_start': views.iso(week),
@@ -695,17 +702,44 @@ class NewRowBody(Body):
     name: Name
     kind: Literal['income', 'bill', 'spending']
     amount: Money
-    due: date
+    due: date | None = None          # required, except for a hold
     after: str | None = Field(default=None, max_length=120)
     card: str | None = Field(default=None, max_length=40)
+    hold: bool = False               # a hold (D-127): no date, counts first until spent or released
+    hold_by: date | None = None      # a hold's optional latest date
 
 
 @router.post('/rows')
 def row_add(body: NewRowBody, m: Editor) -> dict[str, Any]:
+    if body.hold and (body.due is not None or body.after is not None):
+        raise ApiError(400, 'bad_request', 'A hold has no date: leave out due and after (hold_by is its latest date).')
+    if not body.hold and body.due is None:
+        raise ApiError(400, 'bad_request', 'A row needs a due date.')
+    due = m.today if body.hold else body.due
+    assert due is not None
     rid = new_id('row', body.name)
-    edit(m, 'row.add', lambda b: core(lambda: ledger.add_row(b, rid, body.name, Kind(body.kind), body.amount, body.due,
-                                                             card=body.card, order_after=body.after)), rid)
+    edit(m, 'row.add', lambda b: core(lambda: ledger.add_row(b, rid, body.name, Kind(body.kind), body.amount, due,
+                                                             card=body.card, order_after=body.after, hold=body.hold,
+                                                             hold_by=body.hold_by)), rid)
     return {'id': rid}
+
+
+class HoldByBody(Body):
+    hold_by: date | None = None
+
+
+@router.post('/rows/{row_id}/hold-by')
+def row_hold_by(row_id: str, body: HoldByBody, m: Editor) -> dict[str, Any]:
+    """Change or clear a hold's latest date (D-127)."""
+    edit(m, 'row.hold_by', lambda b: core(lambda: ledger.set_hold_by(b, row_id, body.hold_by)), row_id, undo=True)
+    return {'ok': True}
+
+
+@router.post('/rows/{row_id}/pay-now')
+def row_pay_now(row_id: str, m: Editor) -> dict[str, Any]:
+    """A hold becomes an ordinary bill due today, to schedule and pay like any other (D-127)."""
+    edit(m, 'row.pay_now', lambda b: core(lambda: ledger.unhold(b, row_id, m.today)), row_id, undo=True)
+    return {'ok': True}
 
 
 class MoveBody(Body):
@@ -831,6 +865,8 @@ class SeriesBody(Body):
     no_schedule: bool | None = None                             # None keeps
     parts: list[PartBody] | None = Field(default=None, max_length=60)   # the breakdown (D-118); None keeps
     parts_left: int | None = None                               # read-only (GET /series shows it): ignored
+    fund: dict[str, Any] | None = None                          # read-only: the fund has its own endpoints
+    fund_ok: bool | None = None                                 # read-only
 
 
 def _check_debt(b: Budget, debt: str | None) -> None:
@@ -910,6 +946,108 @@ def series_delete(series_id: str, m: Editor) -> dict[str, Any]:
     (linked again if it is restored)."""
     return to_trash(m, 'series.delete', series_id,
                     lambda b: trash_mod.delete_series(b, series_id, today=m.today))
+
+
+# ---------------------------------------------------------------- sinking funds (D-125)
+
+class FundBody(Body):
+    opening: Money = 0                                           # already put aside (only when it starts)
+    account: Annotated[str, Field(max_length=60)] | None = None  # None: waits in checking, set aside
+
+
+def _fund_series(b: Budget, series_id: str) -> Series:
+    s = b.series_by_id().get(series_id)
+    need(s is not None)
+    assert s is not None
+    return s
+
+
+@router.put('/series/{series_id}/fund')
+def put_fund(series_id: str, body: FundBody, m: Editor) -> dict[str, Any]:
+    """Start a sinking fund on a yearly (or every-N-months) item, or change where its money waits. A new fund starts
+    today with what is already saved; changing it keeps when it started and what it saved."""
+    def fn(b: Budget) -> Budget:
+        s = _fund_series(b, series_id)
+        if not sinking_mod.eligible(s):
+            raise ApiError(400, 'invalid', 'A sinking fund is for a cost that comes round yearly or every few months, '
+                                           'not income or a monthly item.')
+        if body.account is not None:
+            acct = next((a for a in b.accounts if a.id == body.account), None)
+            if acct is None or acct.kind in (AccountKind.CREDIT_CARD, AccountKind.LOAN, AccountKind.MORTGAGE,
+                                             AccountKind.RETIREMENT_LOAN):
+                raise ApiError(400, 'invalid', 'Choose checking, or a savings or investment account.')
+        fund = (replace(s.fund, account=body.account) if s.fund is not None
+                else models.Fund(started=m.today, opening=body.opening, account=body.account))
+        return replace(b, series=tuple(replace(x, fund=fund) if x.id == series_id else x for x in b.series))
+    edit(m, 'series.fund', fn, series_id, undo=True)
+    return {'ok': True}
+
+
+@router.delete('/series/{series_id}/fund')
+def delete_fund(series_id: str, m: Editor) -> dict[str, Any]:
+    """Stop the fund: what it held goes back to spending (in checking) or stays where it was moved."""
+    def fn(b: Budget) -> Budget:
+        _fund_series(b, series_id)
+        return replace(b, series=tuple(replace(x, fund=None) if x.id == series_id else x for x in b.series))
+    edit(m, 'series.fund', fn, series_id, undo=True)
+    return {'ok': True}
+
+
+class ReleaseBody(Body):
+    amount: Money = Field(gt=0)
+
+
+@router.post('/series/{series_id}/fund/release')
+def release_fund(series_id: str, body: ReleaseBody, m: Editor) -> dict[str, Any]:
+    """Give back part of what the fund holds (a leftover) to spending."""
+    def fn(b: Budget) -> Budget:
+        s = _fund_series(b, series_id)
+        if s.fund is None:
+            raise ApiError(400, 'invalid', '%s has no sinking fund.' % s.name)
+        held = sinking_mod.status(b, s, on=m.today, paid=b.txn_amounts).saved
+        if body.amount > held:
+            raise ApiError(400, 'invalid', 'The fund holds %s; give back at most that.' % money_mod.fmt(held))
+        fund = replace(s.fund, released=(*s.fund.released, (m.today, body.amount)))
+        return replace(b, series=tuple(replace(x, fund=fund) if x.id == series_id else x for x in b.series))
+    edit(m, 'series.fund.release', fn, series_id, undo=True)
+    return {'ok': True}
+
+
+class FundPreviewBody(SeriesBody):
+    series_id: Annotated[str, Field(max_length=80)] | None = None   # the item being edited, if any
+    opening: Money = 0
+    account: Annotated[str, Field(max_length=60)] | None = None
+
+
+@router.post('/funds/preview')
+def fund_preview(body: FundPreviewBody, m: Editor) -> dict[str, Any]:
+    """What a sinking fund would do for the item as the form has it, before saving: the cost it saves for, when it is
+    due and the monthly set-asides up to then. Nothing is saved."""
+    b = load(m)
+    old = b.series_by_id().get(body.series_id or '')
+    sid = old.id if old is not None else '__preview__'
+    fund = old.fund if old is not None and old.fund is not None else models.Fund(
+        started=m.today, opening=body.opening, account=body.account)
+    s = Series(sid, body.name or 'This item', Kind(body.kind), body.amount, _schedule(body.schedule), fund=fund)
+    if old is not None:                                   # keeps how far its rows were made, its parts and the rest
+        s = replace(old, name=s.name, kind=s.kind, amount=s.amount, schedule=s.schedule, fund=fund)
+    if not sinking_mod.eligible(s):
+        return {'ok': False}
+    if old is not None:
+        b = replace(b, series=tuple(s if x.id == sid else x for x in b.series))
+        b = core(lambda: ledger.regenerate_series(b, sid, m.today))
+    else:
+        b = regenerate(replace(b, series=(*b.series, s)))
+    st = sinking_mod.status(b, s, on=m.today, paid=b.txn_amounts)
+    sets = [x for x in st.movements if x.kind == 'set' and x.on > m.today and st.due is not None and x.on < st.due]
+    return {'ok': True, 'due': views.iso(st.due), 'target': st.target, 'saved': st.saved, 'count': len(sets),
+            'monthly': sets[0].amount if sets else 0, 'first_on': views.iso(sets[0].on) if sets else None,
+            'last_on': views.iso(sets[-1].on) if sets else None}
+
+
+@router.get('/funds')
+def get_funds(m: Viewer) -> dict[str, Any]:
+    return views.funds(load(m), m.today)
 
 
 @router.post('/series/{series_id}/status')
@@ -1537,6 +1675,13 @@ def get_budget_vs_actual(m: Viewer, months: Annotated[int, Query(ge=1, le=24)] =
     """Planned against paid per recurring item, month by month, the current month included (D-123)."""
     return {'budget_vs_actual': views.budget_vs_actual(ba_mod.compute(load(m), history(m), today=m.today,
                                                                        months=months))}
+
+
+@router.get('/category-trends')
+def get_category_trends(m: Viewer, months: Annotated[int, Query(ge=1, le=24)] = 6) -> dict[str, Any]:
+    """Card categories against their weekly budget lines and spending caps against their cap, by month (D-126)."""
+    t = trends_mod.compute(load(m), history(m), repo.list_card_txns(m.conn, m.hid), today=m.today, months=months)
+    return {'category_trends': views.category_trends(t)}
 
 
 @router.get('/recurring')

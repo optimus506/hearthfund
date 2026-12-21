@@ -16,7 +16,7 @@ from hbudget.core.forecast import Forecast
 from hbudget.core.ledger import ordered
 from hbudget.core.models import Budget, Cents, Kind, LedgerRow, RowState
 
-__all__ = ['CardTransfer', 'PayPeriod', 'periods', 'transfer_plan', 'transfers']
+__all__ = ['CardTransfer', 'PayPeriod', 'Stretch', 'periods', 'stretches', 'transfer_plan', 'transfers']
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +33,7 @@ class PayPeriod:
     end: date | None            # the next payday (not included); None when no later payday is known
     pay_in: Cents               # money in during the period (positive)
     out: Cents                  # money out during the period (positive)
+    balance_start: Cents        # the balance once the period's payday is in (period 0: the opening balance)
     balance_end: Cents          # the balance just before `end` (or after the last row when end is None)
     low: Cents                  # the lowest balance in the period (the opening balance counts)
     rows: tuple[LedgerRow, ...]  # open bill and spending rows in the period, in ledger order
@@ -49,6 +50,7 @@ def periods(budget: Budget, f: Forecast, *, today: date, count: int = 4) -> list
     out: list[PayPeriod] = []
     opening = f.start
     by_id = budget.series_by_id()
+    pay_ids = {r.id for r in budget.rows if r.state is RowState.OPEN and r.kind is Kind.INCOME and r.amount < 0}
     # what is already in a card's bucket is shown as the bucket (D-119), not as bills due or a move to plan
     rows = [r for r in ordered(budget.rows) if r.state is RowState.OPEN and r.kind is not Kind.INCOME
             and not is_item(r, by_id, today)]
@@ -59,13 +61,39 @@ def periods(budget: Budget, f: Forecast, *, today: date, count: int = 4) -> list
             return (lo_d is None or d >= lo_d) and (hi_d is None or d < hi_d)
         pts = [p for p in f.points if inside(p.order_date)]
         balance_end = pts[-1].balance if pts else opening
+        pay = sum(p.amount for p in pts if p.order_date == lo_d and p.row_id in pay_ids)
         out.append(PayPeriod(
             start=lo_d, end=hi_d,
             pay_in=-sum(p.amount for p in pts if p.amount < 0), out=sum(p.amount for p in pts if p.amount > 0),
-            balance_end=balance_end, low=min([opening, *(p.balance for p in pts)]),
+            balance_start=opening - pay, balance_end=balance_end, low=min([opening, *(p.balance for p in pts)]),
             rows=tuple(r for r in rows if inside(r.order_date)),
             transfers=transfers(r for r in rows if inside(r.order_date))))
         opening = balance_end
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class Stretch:
+    """The Bills page's group for one payday (or, with pay_id None, the money out before the first one): the
+    balance once the pay is in, just before the next pay comes in, and the lowest balance between."""
+    pay_id: str | None
+    start: Cents
+    end: Cents
+    low: Cents
+
+
+def stretches(budget: Budget, f: Forecast) -> list[Stretch]:
+    """The forecast cut at every open income row, in forecast order, as the Bills page lists it: each stretch runs
+    from its income row up to the next one. The end counts everything in the forecast before the next pay (bills,
+    set-asides, expected items, moves to a card), not only the rows the page lists."""
+    pays = {r.id for r in budget.rows if r.state is RowState.OPEN and r.kind is Kind.INCOME}
+    out = [Stretch(None, f.start, f.start, f.start)]
+    for p in f.points:
+        cur = out[-1]
+        if p.row_id in pays:
+            out.append(Stretch(p.row_id, p.balance, p.balance, p.balance))
+        else:
+            out[-1] = Stretch(cur.pay_id, cur.start, p.balance, min(cur.low, p.balance))
     return out
 
 

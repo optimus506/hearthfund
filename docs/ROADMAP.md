@@ -133,7 +133,8 @@ In rough order. Open an issue to argue for a different one.
 
 - [x] **Budget vs actual per bill**: what each bill was planned at against what the bank paid, month by month
       (Check-up compares the latest payment today)
-- [ ] **Category trends with caps**: spending per category over the months, against the caps
+- [x] **Sinking funds**: save monthly toward a yearly cost, set up in Bill setup, shown on Goals
+- [x] **Category trends with caps**: spending per category over the months, against the caps
 - [ ] **Other currencies and formats**: a currency symbol and number and date formats per household (1.0 is US
       dollars and US formats only)
 - [ ] **More starter rule packs**: other countries, and packs shared by households

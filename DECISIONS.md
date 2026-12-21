@@ -1552,3 +1552,61 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** A logo trigger (the header has none). Sending scores to the server (data the app does not
   need).
 
+## D-125 Sinking funds: saved monthly toward a yearly cost, derived from the item's rows (2026-12-09)
+- **Decision:** A recurring bill or spending line that comes round yearly or every 2 months or more can have a
+  sinking fund. From the day it starts (with what is already saved), the 1st of each later month sets aside an
+  even share of what is still needed for the item's next row: (cost - saved) / set-asides left before its due
+  date (user: spread evenly). Where the money waits is the fund's choice (user: households differ; the user's own
+  stays in checking): **checking**, set aside, so the forecast holds back what is saved and adds each set-aside;
+  or **another account** (savings, investment), a "Move to <account>" each month. Either way the fund pays its
+  row on the due date, just before the row in the forecast, so that date never dips by the whole cost. When the
+  cost is lower, the rest stays in the fund and lowers the next cycle's share, or is given back to spending; when
+  higher, the fund pays what it has and the rest comes from checking, and Goals offers to change the item's amount
+  (user, on the developer's suggestion). A removed row ends no cycle. Configured in Bill setup's Edit; progress on
+  Goals in its own section (not a goal: it feeds the forecast); the strip's Checkbook says "$X set aside".
+- **How:** only the fund's start, what was already saved, the account and leftovers given back are stored
+  (`series.fund_json`, migration 0030). Everything else is derived from the item's rows: a closed cycle's cost is
+  what paid its row (the bank postings, as in budget vs actual, D-123), read with the budget for the items with a
+  fund (`Budget.txn_amounts`). The set-asides and payments are virtual forecast items, like the card transfers.
+- **Why:** Spreading a yearly cost is what the household wants; deriving it from the rows keeps it right after
+  edits, reconciling and undo without a ledger of its own.
+- **Alternatives:** Real ledger rows for each set-aside (they would need reconciling, and in checking nothing
+  moves). Set-asides on paydays instead of the 1st (pay schedules differ; may come later). A fund as a kind of
+  goal (goals are typed-in progress; a fund changes the forecast). Moving money between accounts for the user (the
+  app moves no money).
+
+## D-126 Category trends: card categories and spending caps by month, against their budget or cap (2026-12-09)
+- **Decision:** Bills > Check-up gets a "Category trends" table under Budget vs actual: a column per month (3, 6
+  or 12, the current one included, 6 by default; user), card categories first, each against its weekly spending
+  lines added up for the month, then the spending caps, each against its cap (user: both). A weekly amount counts
+  the weeks that start in the month, as the card plan already does. A category with no budget is listed when it
+  had spending, without a cap; one with its own rows is left out, as on the Card page. A month before the card or
+  bank history starts shows a dash, not $0. The current month is spent so far against the whole month, flagged
+  only once it is already over. The average per month leaves the current month out. Also
+  `GET /api/v1/category-trends` and the MCP tool `get_category_trends`. Computed on demand; no migration.
+- **Why:** The roadmap's second post-1.0 item. The Card page shows weeks and Check-up shows the current period of
+  each cap; neither shows whether a category runs over month after month.
+- **Alternatives:** Card categories only, or caps only (user: both). On the Card page or Report (user: Check-up,
+  next to budget vs actual). Prorating this month's budget to today (a front-loaded month would look over).
+
+## D-127 Holds: money out with no date that counts first until it is spent (2026-12-21)
+- **Decision:** A one-off bill or spending row can be a **hold**: an amount with no date, like a trip
+  fund, a vet bill that will come or what is left of an allowance. The forecast counts it first, right after the
+  bank balance and before any payday or late row, every day without being moved. It is never late, never in "not
+  scheduled" (alert, strip, check-in) and not a missed bill in the recap, unless it has an optional latest date
+  (`hold_by`) that has passed: then it shows late and a `hold_late` alert asks to release it or pay it now. Payee
+  rules that name it match postings of any date (no date window): a bill rule clears it within tolerance, an
+  allowance rule takes each posting off it, and an unmatched posting offers holds first in "Choose the rows it
+  paid". Charge to card (D-119) moves part of it to a card's bucket. Release = Remove (the money goes back), All
+  spent = Already paid, Pay now = an ordinary bill due today. An allowance's leftover at month end can be released
+  (as before), kept as a hold, or added to another open row (the same item's next rows offered first); Undo of the
+  reconciliation removes a hold it made. Budget vs actual covers recurring items only, so a hold is not in it; the
+  Report's actual is the bank postings, so a paid hold counts in the month it went out. Bills lists holds in their
+  own group at the top, with a "Put a hold" form. Migration 0031 (`hold`, `hold_by` on ledger rows); in backups;
+  API and MCP (`add_row` with `hold`, `set_hold_date`, `pay_hold_now`, `reconcile_apply` `move_to`).
+- **Why:** A household that budgets "assume the money is gone until proven otherwise" kept such rows dated today and
+  moved them down by hand. Without holds the forecast is too optimistic by their sum, or rows show as late bills.
+- **Alternatives:** Extending expected items (no partial use, no charge to card, raise `expected_late`; user: rows).
+  Recurring holds (user: one-off only). Money-in holds (user: money out only). Counting a hold in budget vs actual
+  in the month it was made (user: the month it is paid). The name "earmark" (user: hold, like a bank hold; "set
+  aside" belongs to sinking funds).

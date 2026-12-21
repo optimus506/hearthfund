@@ -211,12 +211,18 @@ def test_full_backup_round_trip(fmt: str) -> None:
         Goal('g-trip', 'Trip', 'savings', target=250000), Goal('g-free', 'Debt-free', 'debt_free', start_debt=900000)),
         celebrate=False,
         milestones=(Milestone('goal:g-trip', 'goal_reached', 'Goal reached: Trip', date(2029, 1, 2)),)))
-    from hbudget.core.models import Part
-    b = replace(b, series=(replace(b.series[0], parts=(Part('First', 1250), Part('Second', 0))), *b.series[1:]))
+    from hbudget.core.models import Fund, Part
+    fund = Fund(date(2028, 12, 15), opening=2550, account='rewards', released=((date(2029, 1, 2), 500),))
+    b = replace(b, series=(replace(b.series[0], parts=(Part('First', 1250), Part('Second', 0))),
+                           replace(b.series[1], fund=fund), *b.series[2:]))
     from hbudget.core.models import Charge
     rows = list(b.rows)                                   # a card-bucket item (D-119) survives the round trip
     rows[7] = replace(rows[7], card='rewards', charge=Charge(rows[8].id, 'sam', 1234))
     b = replace(b, rows=tuple(rows))
+    # holds (D-127) too, with and without a latest date
+    from hbudget.core.ledger import add_row
+    b = add_row(b, 'hold-trip', 'Trip', Kind.SPENDING, 300000, date(2029, 1, 2), hold=True, hold_by=date(2029, 2, 15))
+    b = add_row(b, 'hold-vet', 'Vet', Kind.BILL, 80000, date(2029, 1, 2), hold=True)
     debt = next(a for a in b.accounts if a.kind.value != 'checking')
     b = replace(b, accounts=tuple(replace(a, history=((date(2028, 12, 1), 250050), (date(2029, 1, 1), 240000)))
                                   if a is debt else a for a in b.accounts))

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from hbudget.core import alerts as alerts_mod
-from hbudget.core import cardbucket, paydays
+from hbudget.core import cardbucket, paydays, sinking
 from hbudget.core import credit as cr
 from hbudget.core import forecast as fc
 from hbudget.core import investments as inv
@@ -35,6 +35,7 @@ from hbudget.core.models import (
     PayoffSettings,
     RowState,
     Series,
+    is_late,
     row_key,
     row_status,
 )
@@ -42,9 +43,11 @@ from hbudget.core.paydays import CardTransfer
 from hbudget.core.payoff import PayoffPlan, PayoffResult
 from hbudget.core.recap import Recap
 from hbudget.core.recap import Totals as RecapTotals
-from hbudget.core.reconcile import Prepared, ReconcileResult, assignable
+from hbudget.core.reconcile import Prepared, ReconcileResult, assignable, move_targets
+from hbudget.core.sinking import FundStatus
 from hbudget.core.subscriptions import Recurring, RecurringSummary
 from hbudget.core.suggest import Drift, Effect, Suggestions
+from hbudget.core.trends import Trends
 
 J = dict[str, Any]
 
@@ -82,7 +85,9 @@ def summary(budget: Budget, f: Forecast, alert_list: list[Alert], *, today: date
                 # the strip's "Not scheduled": bills due within the alert window with no status yet
                 'unscheduled': {'count': len(due), 'total': sum(r.amount for r in due),
                                 'days': budget.settings.alerts.unscheduled_days},
-                'expected_open': sum(1 for e in budget.expected if e.status == 'open')})
+                'expected_open': sum(1 for e in budget.expected if e.status == 'open'),
+                # sinking funds that wait in checking: held back from spending (D-125)
+                'set_aside': sinking.reserved(sinking.statuses(budget, on=today, paid=budget.txn_amounts))})
     return out
 
 
@@ -104,7 +109,7 @@ def home(budget: Budget, history: list[BankTxn], *, today: date, days: int = 60)
     per = paydays.periods(budget, f, today=today)
     return {'summary': s, 'spark': spark, 'today': today.isoformat(),
             'periods': [{'start': iso(p.start), 'end': iso(p.end), 'pay_in': p.pay_in, 'out': p.out,
-                         'balance_end': p.balance_end, 'low': p.low,
+                         'balance_start': p.balance_start, 'balance_end': p.balance_end, 'low': p.low,
                          'rows': [row(r, by_id, None, today=today) for r in p.rows],
                          'transfers': [card_transfer(t, budget) for t in p.transfers]} for p in per],
             'buckets': buckets(budget, today=today)}
@@ -129,7 +134,8 @@ def row(r: LedgerRow, by_id: dict[str, Series], balance: int | None, *, today: d
             'status_override': str(r.status_override) if r.status_override else None,
             'amount_was': r.amount_was, 'paid': r.paid, 'card': r.card, 'balance': balance,
             'spending': r.kind is Kind.SPENDING or (s is not None and s.kind is Kind.SPENDING),
-            'late': r.state is RowState.OPEN and r.due_date < today and not in_bucket, 'note': r.note,
+            'late': is_late(r, today) and not in_bucket, 'note': r.note,
+            'hold': r.hold, 'hold_by': iso(r.hold_by),
             'in_bucket': in_bucket,
             'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
                        'auto': r.charge.auto} if r.charge else None,
@@ -168,14 +174,22 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
         if (start and r.order_date < start) or (end and r.order_date > end):
             continue
         rows.append(row(r, by_id, running, today=today))
-    return {'rows': rows, 'removed_total': removed_total, 'start': budget.start_balance, 'today': today.isoformat(),
+    fund_rows, fund_moves = fund_ledger(budget, today)
+    for x in rows:
+        if x['id'] in fund_rows:
+            x['fund'] = fund_rows[x['id']]
+    return {'rows': rows, 'removed_total': removed_total, 'fund_moves': fund_moves,
+            'start': budget.start_balance, 'today': today.isoformat(),
             'low': f.low, 'cushion': budget.settings.alerts.cushion, 'chart': chart(f), 'cards': card_names(budget),
             'series': [{'id': s.id, 'name': s.name, 'kind': str(s.kind), 'status': str(s.status), 'notes': s.notes}
                        for s in budget.series],
             'labels': list(label_rules.in_use(budget.series, budget.rows)),
             'credit_cards': [{'id': a.id, 'name': a.name} for a in budget.accounts
                              if a.kind is AccountKind.CREDIT_CARD],
-            'buckets': buckets(budget, today=today)}
+            'buckets': buckets(budget, today=today),
+            # per payday group: the balance once the pay is in, just before the next pay, and the low
+            'stretches': {x.pay_id or '': {'start': x.start, 'end': x.end, 'low': x.low}
+                          for x in paydays.stretches(budget, f)}}
 
 
 def buckets(budget: Budget, *, today: date) -> list[J]:
@@ -202,7 +216,10 @@ def series(s: Series) -> J:
             'month_amounts': [[_months(m), a] for m, a in s.month_amounts], 'cycle_amounts': list(s.cycle_amounts),
             'active': s.active, 'notes': s.notes, 'generated_through': iso(s.generated_through),
             'labels': list(s.labels), 'no_schedule': s.no_schedule,
-            'parts': [{'name': p.name, 'amount': p.amount} for p in s.parts], 'parts_left': part_rules.left(s)}
+            'parts': [{'name': p.name, 'amount': p.amount} for p in s.parts], 'parts_left': part_rules.left(s),
+            'fund_ok': sinking.eligible(s),
+            'fund': None if s.fund is None else {'started': iso(s.fund.started), 'opening': s.fund.opening,
+                                                 'account': s.fund.account}}
 
 
 def _months(m: object) -> str:
@@ -348,6 +365,41 @@ def checkup(c: CheckUp, budget: Budget, drift: Sequence[Drift] = ()) -> J:
                         for rid, name, weeks in c.tracked]}
 
 
+def fund(x: FundStatus, names: dict[str, str]) -> J:
+    """A sinking fund's progress (D-125); amounts in cents."""
+    return {'series_id': x.series_id, 'name': x.name, 'account': x.account,
+            'account_name': None if x.account is None else names.get(x.account, x.account),
+            'saved': x.saved, 'target': x.target, 'due': iso(x.due), 'row_id': x.row_id, 'monthly': x.monthly,
+            'next_on': iso(x.next_on), 'left': x.left, 'pct': x.pct, 'last_saved': x.last_target,
+            'last_paid': x.last_paid, 'last_over': x.last_over}
+
+
+def fund_ledger(budget: Budget, today: date) -> tuple[dict[str, J], list[J]]:
+    """For Bills (D-125): per open row a fund pays, what it will pay and what is saved for it so far; and the fund's
+    set-asides (or moves to another account) from tomorrow on."""
+    names = {a.id: a.name for a in budget.accounts}
+    rows: dict[str, J] = {}
+    moves: list[J] = []
+    for x in sinking.statuses(budget, on=today, paid=budget.txn_amounts):
+        for m in x.movements:
+            if m.kind == 'pay' and m.open and m.row_id:
+                rows[m.row_id] = {'pays': m.amount, 'saved': x.saved if m.row_id == x.row_id else None,
+                                  'target': x.target if m.row_id == x.row_id else None, 'account': x.account,
+                                  'account_name': None if x.account is None else names.get(x.account, x.account)}
+            elif m.kind == 'set' and m.on > today:
+                moves.append({'series_id': x.series_id, 'name': x.name, 'date': iso(m.on), 'amount': m.amount,
+                              'account': x.account,
+                              'account_name': None if x.account is None else names.get(x.account, x.account)})
+    moves.sort(key=lambda v: (v['date'], v['name']))
+    return rows, moves
+
+
+def funds(budget: Budget, today: date) -> J:
+    names = {a.id: a.name for a in budget.accounts}
+    got = sinking.statuses(budget, on=today, paid=budget.txn_amounts)
+    return {'funds': [fund(x, names) for x in got], 'set_aside': sinking.reserved(got)}
+
+
 def budget_vs_actual(r: BudgetActual) -> J:
     """Amounts are magnitudes in cents; `actual` None means no bank record (marked paid by hand)."""
     return {'months': [iso(m) for m in r.months], 'variance_pct': r.variance_bp / 100,
@@ -358,6 +410,15 @@ def budget_vs_actual(r: BudgetActual) -> J:
                       for x in r.lines],
             'totals': [{'kind': str(k), 'months': [{'month': iso(m), 'planned': p, 'actual': a} for m, p, a in t]}
                        for k, t in r.totals]}
+
+
+def category_trends(t: Trends) -> J:
+    """Card categories then spending caps; `spent` None means no history reaches the month, `cap` None no cap."""
+    return {'months': [iso(m) for m in t.months], 'current': iso(t.current),
+            'lines': [{'source': x.source, 'name': x.name, 'basis': x.basis, 'cap_amount': x.cap_amount,
+                       'spent': x.spent, 'average': x.average(t.current), 'months_over': x.months_over,
+                       'months': [{'month': iso(c.month), 'spent': c.spent, 'cap': c.cap, 'over': c.over}
+                                  for c in x.cells]} for x in t.lines]}
 
 
 def _cap(cap_id: str, periods: Any, rule: Any) -> J:
@@ -432,7 +493,10 @@ def preview(budget: Budget, prepared: Prepared, result: ReconcileResult) -> J:
         'proposals': [{'id': p.id, 'kind': p.kind, 'note': p.note, 'txn': txn(txns[p.txn_id]) if p.txn_id else None,
                        'rows': [rj(x) for x in p.row_ids if x in rows], 'total': p.total, 'group': p.group,
                        'can_reduce': p.can_reduce, 'expected_id': p.expected_id,
-                       'candidates': pick.get(p.txn_id, [])} for p in result.proposals],
+                       'candidates': pick.get(p.txn_id, []),
+                       # a leftover may move to one of these rows (D-127)
+                       **({'move_targets': [rj(x) for x in move_targets(budget, p)]} if p.kind == 'leftover' else {})}
+                      for p in result.proposals],
         'tracked': [{'txn': txn(txns[t.txn_id]), 'rule': rules[t.rule_id].name if t.rule_id in rules else t.rule_id,
                      'kind': str(t.kind)} for t in result.tracked],
         'unknown': [{'txn': txn(txns[u.txn_id]), 'reason': u.reason, 'candidates': pick.get(u.txn_id, [])}
@@ -482,7 +546,8 @@ def calendar(budget: Budget, f: Forecast, month: date, *, today: date) -> J:
         by_day.setdefault(d, []).append({
             'label': p.label, 'amount': p.amount, 'row_id': p.row_id, 'due': iso(p.due_date),
             'kind': str(r.kind) if r else ('virtual' if p.label.startswith('Move to ') else 'expected'),
-            'late': p.due_date < today and r is not None, 'card': r.card if r else None})
+            'late': r is not None and is_late(r, today), 'hold': r is not None and r.hold,
+            'card': r.card if r else None})
         end_of[d] = p.balance
     opening = balance
     days: list[J] = []

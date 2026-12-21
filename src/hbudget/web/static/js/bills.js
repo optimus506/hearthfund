@@ -40,6 +40,63 @@ async function rowAction(r, action, body, btn) {
   }
 }
 
+// holds (D-127): money out with no date (a trip fund, a vet bill that will come, what is left of an allowance). The
+// forecast counts them first, right after the bank balance, until they are spent, released or paid
+function holdsBox(holds) {
+  const live = holds.filter((r) => r.state === 'open');
+  const box = el('section', { class: 'group holds', 'aria-label': 'Holds' },
+    el('div', { class: 'ghead' }, el('span', { class: 'who', text: 'Holds' }),
+      live.length ? el('span', { class: 'num' }, el('b', { text: money(live.reduce((a, r) => a + r.amount, 0)) })) : null));
+  if (live.length) box.append(el('p', { class: 'small muted', text: 'Counted as already spent, before any payday, until the money goes out or you release it.' }));
+  for (const r of holds) {
+    if (r.state !== 'open') {
+      // released (or marked all spent) on this visit, or removed rows are shown: Undo puts it back
+      box.append(el('div', { class: 'bill compact released', 'data-status': 'none' }, el('i', { class: 'stripe' }),
+        el('div', { class: 'what' }, el('span', { class: 'name', text: r.name }),
+          el('span', { class: 'meta', text: r.state === 'removed' ? 'Released · ' + money(r.amount) + ' back in checking' : 'All spent' })),
+        el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(r.amount) }),
+          can('editor') ? el('button', { class: 'btn', type: 'button', text: 'Undo', onclick: (ev) => rowAction(r, 'undo', null, ev.currentTarget) }) : null)));
+      continue;
+    }
+    const open = state.editing === r.id;
+    const flip = () => openEditor(r.id);
+    box.append(el('div', { class: 'bill compact' + (open ? ' open' : ''), 'data-status': 'none' }, el('i', { class: 'stripe' }),
+      el('div', { class: 'what', onclick: can('editor') ? flip : null }, el('span', { class: 'name' }, r.name, ...labelChips(r, state.data.cards)),
+        el('span', { class: 'meta' }, 'Held since ' + fmtD(r.due), r.hold_by ? ' · use by ' + fmtD(r.hold_by) : null,
+          r.paid ? ' · ' + money(r.paid) + ' spent so far' : null,
+          r.late ? el('span', { class: 'late', text: ' · past its date: release it or pay it now' }) : null,
+          r.note ? el('span', { class: 'note', text: ' · ' + r.note }) : null)),
+      el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(r.amount) }),
+        can('editor') ? el('button', { class: 'pill plain', type: 'button', 'aria-expanded': String(open), 'aria-label': 'Change the hold ' + r.name, text: 'Change…', onclick: flip }) : null)));
+    if (open) box.append(editor(r));
+  }
+  if (can('editor')) box.append(holdForm());
+  return box;
+}
+
+function holdForm() {
+  const name = el('input', { type: 'text', id: 'holdName', maxlength: '60', placeholder: 'e.g. Vacation', 'aria-label': 'What the hold is for' });
+  const amt = el('input', { type: 'text', inputmode: 'decimal', id: 'holdAmount', 'aria-label': 'Amount to hold' });
+  const kind = el('select', { id: 'holdKind' }, el('option', { value: 'spending', text: 'Spending' }), el('option', { value: 'bill', text: 'Bill' }));
+  const by = el('input', { type: 'date', id: 'holdBy', min: state.data.today });
+  const btn = el('button', { class: 'btn primary', type: 'button', text: 'Put a hold', onclick: async () => {
+    const c = toCents(amt.value);
+    if (!name.value.trim() || !(c > 0)) { say(btn, 'Enter what it is for and an amount, for example 800.00.', 'err'); return; }
+    try {
+      await busy(btn, () => api('POST', '/rows', { name: name.value.trim(), kind: kind.value, amount: c, hold: true, hold_by: by.value || null }));
+      await load();
+    } catch (e) { say(btn, e.message, 'err'); }
+  } });
+  return el('details', { class: 'holdadd' }, el('summary', { text: 'Put a hold' }),
+    el('p', { class: 'small muted', text: 'Money that will go out but not on a known day. It counts as spent from today, matching payments take what they cost off it, and it never shows as late unless you give it a date to use it by.' }),
+    el('div', { class: 'form' },
+      el('div', { class: 'field' }, el('label', { for: name.id, text: 'For' }), name),
+      el('div', { class: 'field' }, el('label', { for: amt.id, text: 'Amount' }), amt),
+      el('div', { class: 'field' }, el('label', { for: kind.id, text: 'Kind' }), kind),
+      el('div', { class: 'field' }, el('label', { for: by.id, text: 'Use by (optional)' }), by),
+      el('div', { class: 'field' }, btn)));
+}
+
 // one card's bucket (D-119): money already on the card that still has to move from checking to it
 function bucketBox(b, opts) {
   const o = opts || {};
@@ -105,6 +162,7 @@ function editor(r) {
   const cancel = () => { closeEditor(); renderList(); };
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel(); });
   if (state.focusEdit) { state.focusEdit = false; setTimeout(() => inp.focus(), 0); }
+  if (r.hold) return holdEditor(r, inp, saveBtn, cancel);
   return el('div', { class: 'bill editrow' }, el('i', { class: 'stripe' }),
     el('div', { class: 'form' }, el('div', { class: 'field' }, el('label', { for: inp.id, text: 'New amount' }), inp)),
     el('div', { class: 'acts' },
@@ -116,6 +174,24 @@ function editor(r) {
       : 'Already paid: it has left the bank, take it out of the forecast. Won’t be paid: skip it and keep the money in the budget.') + ' Both can be undone.' }),
     can('contributor') ? chargeForm(r) : null,
     el('div', { class: 'editmore' }, noteForm(r), labelsForm(r)));
+}
+
+// a hold's editor (D-127): what is left of it, its use-by date, release it, pay it now, or charge part to a card
+function holdEditor(r, inp, saveBtn, cancel) {
+  const by = el('input', { type: 'date', id: 'hb-' + r.id, value: r.hold_by || '', min: r.due });
+  const byBtn = el('button', { class: 'btn', type: 'button', text: 'Save date', onclick: () => rowAction(r, 'hold-by', { hold_by: by.value || null }, byBtn) });
+  return el('div', { class: 'bill editrow' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'form' }, el('div', { class: 'field' }, el('label', { for: inp.id, text: 'Amount left' }), inp),
+      el('div', { class: 'field' }, el('label', { for: by.id, text: 'Use by' }), by), el('div', { class: 'field' }, byBtn)),
+    el('div', { class: 'acts' }, saveBtn,
+      el('button', { class: 'btn', type: 'button', text: 'Release', title: 'It will not be spent: the money goes back to checking',
+        onclick: (ev) => { if (arm(ev.currentTarget, 'Release ' + money(r.amount) + '?')) rowAction(r, 'remove', null, ev.currentTarget); } }),
+      el('button', { class: 'btn', type: 'button', text: 'Pay now', title: 'It becomes a bill due today, to schedule and pay', onclick: (ev) => rowAction(r, 'pay-now', {}, ev.currentTarget) }),
+      el('button', { class: 'btn', type: 'button', text: 'All spent', title: 'It has all left the bank: take it out of the forecast', onclick: (ev) => rowAction(r, 'done', null, ev.currentTarget) }),
+      el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: cancel })),
+    el('p', { class: 'muted small edithelp', text: 'Release: it will not be spent, the money goes back to checking. Pay now: it becomes a bill due today. All spent: it has left the bank. Each can be undone.' }),
+    can('contributor') ? chargeForm(r) : null,
+    el('div', { class: 'editmore' }, noteForm(r)));
 }
 
 // a note on this one row ("paid by phone"); saved on its own, an empty note clears it
@@ -211,19 +287,27 @@ function renderList() {
   const horizon = new Date(today.getTime() + state.weeks * 7 * DAY);
   // removed rows stay out of the list unless asked for, or skipped on this visit (so Undo is at hand)
   // what is already on a card waits in that card's bucket, shown above the list (D-119), not as a bill
-  const gs = groups(d.rows.filter((r) => !r.in_bucket && !r.charge && (r.state !== 'removed' || state.showRemoved || state.justRemoved.has(r.id))));
+  // holds (D-127) have no date: their own group at the top, not under a payday
+  const holds = d.rows.filter((r) => r.hold && (r.state === 'open' || state.showRemoved || state.justRemoved.has(r.id)));
+  const gs = groups(d.rows.filter((r) => !r.hold && !r.in_bucket && !r.charge && (r.state !== 'removed' || state.showRemoved || state.justRemoved.has(r.id))));
+  if (holds.length || can('editor')) box.append(holdsBox(holds));
   for (const b of d.buckets || []) box.append(bucketBox(b));
   const pays = gs.filter((g) => g.pay).map((g) => g.pay.order);
   let hidden = 0;
   for (const g of gs) {
     const start = g.pay ? new Date(g.pay.order) : today;
     if (g.pay && start > horizon) { hidden++; continue; }
-    const last = g.rows.length ? g.rows[g.rows.length - 1].balance : (g.pay ? g.pay.balance : d.start);
+    // the balance once the pay is in, and just before the next pay comes in, with everything between
+    const sx = (d.stretches || {})[g.pay ? g.pay.id : ''] || { start: d.start, end: d.start, low: d.start };
+    const tone = (c) => (c < 0 ? 'bad' : c < d.cushion ? 'warn' : '');
     const card = el('section', { class: 'group', 'aria-label': g.pay ? g.pay.name + ' ' + g.pay.due : 'From the checkbook now' });
     card.append(el('div', { class: 'ghead' },
       el('span', { class: 'who' }, g.pay ? g.pay.name + ' · ' + fmtD(g.pay.due) + ' · ' : 'From the checkbook now',
         g.pay ? el('span', { class: 'num', text: money(-g.pay.amount, true) }) : null),
-      el('span', { class: 'muted num small', text: 'Balance after: ' + money(last) })));
+      el('span', { class: 'bal num small' },
+        el('span', { class: 'muted', text: 'Starts at ' + money(sx.start) + ' · ' }),
+        el('span', { class: tone(sx.end) || 'muted', title: 'What is left just before the next pay comes in', text: 'Ends at ' + money(sx.end) }),
+        sx.low < sx.end ? el('span', { class: tone(sx.low) || 'muted', text: ' · low ' + money(sx.low) }) : null)));
     // card-funded rows in this stretch, per card: what to move from checking to the card (#31)
     const toCard = new Map();
     for (const r of g.rows) if (r.card && r.state === 'open' && r.amount > 0) toCard.set(r.card, [...(toCard.get(r.card) || []), r]);
@@ -239,6 +323,13 @@ function renderList() {
       card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
         el('div', { class: 'what' }, el('span', { class: 'name', text: x.label }), el('span', { class: 'meta', text: 'Expected ' + fmtD(x.date) + ' · not in the bank yet' })),
         el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.direction === 'in' ? x.amount : -x.amount, true) }))));
+    }
+    // sinking funds (D-125): the monthly set-asides (or moves to another account) that fall in this stretch
+    for (const x of (d.fund_moves || []).filter((x) => x.date >= lo && (!next || x.date < next))) {
+      card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+        el('div', { class: 'what' }, el('span', { class: 'name', text: (x.account ? 'Move to ' + x.account_name + ': ' : 'Set aside: ') + x.name }),
+          el('span', { class: 'meta', text: fmtD(x.date) + (x.account ? ' · sinking fund, saved in ' + x.account_name : ' · sinking fund, stays in checking but not to be spent') })),
+        el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.amount) }))));
     }
     if (!g.rows.length) card.append(el('div', { class: 'bill' }, el('i', { class: 'stripe' }), el('span', { class: 'meta muted', text: 'No bills in this stretch.' })));
     // repeating spending lines of one payday fold into one line, "Grocery ×2 · $320.00", opened on tap (#100)
@@ -296,6 +387,8 @@ function billRow(r, d) {
     late ? el('span', { class: 'late', text: ' · past due date, not posted yet' }) : null,
     r.spending ? ' · budget line' : null,
     r.parts && r.parts.length ? ' · ' + r.parts.length + (r.parts.length === 1 ? ' part' : ' parts') : null,
+    r.fund ? ' · sinking fund: ' + (r.fund.saved != null ? money(r.fund.saved) + ' of ' + money(r.fund.target) + ' saved so far, ' : '')
+      + 'pays ' + money(r.fund.pays) + ' on the due date' + (r.fund.pays < r.amount ? ', the rest from checking' : '') : null,
     r.note ? el('span', { class: 'note', text: ' · ' + r.note }) : null);
   const itemNotes = r.series_id && (d.series.find((s) => s.id === r.series_id) || {}).notes;
   // a budget line has no status to choose, so its "Change…" opens the editor itself, not a strip holding a second Change

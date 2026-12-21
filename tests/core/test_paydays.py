@@ -7,7 +7,7 @@ from datetime import timedelta
 from factories import D, budget, row
 from hbudget.core import forecast as fc
 from hbudget.core.models import ExpectedItem, RowState
-from hbudget.core.paydays import periods
+from hbudget.core.paydays import periods, stretches
 
 TODAY = D(2029, 3, 1)
 
@@ -78,3 +78,31 @@ def test_card_transfers_per_period_and_plan():
     assert plan.total == 4500 and [r.id for r in plan.rows] == ['late', 's1']
     assert transfer_plan(b, 'bluecard', through=D(2029, 4, 30)).total == 6000
     assert transfer_plan(b, 'none', through=D(2029, 4, 30)).rows == ()
+
+
+def test_balance_start_is_the_balance_once_the_pay_is_in():
+    _, p = make(row('r1', 'Rent', 50000, D(2029, 3, 5)),
+                row('p1', 'Pay', -200000, D(2029, 3, 15)),
+                row('r2', 'Electric', 10000, D(2029, 3, 15), seq=1))
+    assert p[0].balance_start == 100000
+    assert (p[1].balance_start, p[1].balance_end) == (250000, 240000)
+
+
+def test_stretches_cut_the_forecast_at_each_pay_and_end_before_the_next():
+    b, _ = make(row('r1', 'Rent', 50000, D(2029, 3, 5)),
+                row('p1', 'Pay', -200000, D(2029, 3, 15)),
+                row('r2', 'Electric', 10000, D(2029, 3, 16)),
+                row('p2', 'Pay', -200000, D(2029, 3, 29)),
+                expected=(ExpectedItem(id='e1', label='Vet', amount=7000, direction='out', date=D(2029, 3, 20)),
+                          ExpectedItem(id='e2', label='Refund', amount=3000, direction='in', date=D(2029, 3, 22))))
+    xs = stretches(b, fc.compute(b, today=TODAY))
+    assert [(x.pay_id, x.start, x.end, x.low) for x in xs] == [
+        (None, 100000, 50000, 50000),
+        # the expected items after the stretch's last bill still count in its end, and the refund lifts it above the low
+        ('p1', 250000, 236000, 233000),
+        ('p2', 436000, 436000, 436000)]
+
+
+def test_stretches_with_no_rows_is_the_balance():
+    b, _ = make()
+    assert [(x.pay_id, x.start, x.end) for x in stretches(b, fc.compute(b, today=TODAY))] == [(None, 100000, 100000)]

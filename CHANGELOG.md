@@ -9,6 +9,45 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Sinking funds.** A yearly cost (Christmas, a registration, an annual premium) or one every few months can save
+  for itself: turn on **Save for this monthly** in the item's Edit in Bill setup. An even share is set aside on the
+  1st of each month until it is due, so that month does not take the whole cost; starting late or skipping a month
+  catches up by itself. Choose where the money waits: in checking, set aside (the forecast holds it back and the
+  strip shows "$X set aside"), or moved each month to a savings or investment account. When the cost comes in
+  lower, the rest stays in the fund and lowers next year's share, or can be given back to spending; when it comes
+  in higher, the extra is paid like any bill and Goals says so, with a link to change the item's amount. Progress
+  is in a new **Sinking funds** section on Goals; Bills lists each month's set-aside and says on the bill how much
+  the fund pays. While setting it up, a preview says what it will set aside and when, or that the first date comes
+  too soon to save for. Backups carry the funds. Also `GET /api/v1/funds`,
+  `PUT`/`DELETE /api/v1/series/{id}/fund`, `POST /api/v1/series/{id}/fund/release` and the MCP tools `get_funds`,
+  `set_sinking_fund` and `release_fund` (D-125).
+- **Category trends** on Bills > Check-up: each card category's spending month by month against its weekly
+  spending lines added up for the month, and each spending cap's spending against its cap, for the last 3, 6 or
+  12 months. Months over are flagged, and each line shows its average per month and how many months it went
+  over. This month shows what is spent so far. Also `GET /api/v1/category-trends` and the MCP tool
+  `get_category_trends` (D-126).
+- **Holds.** Money that will go out but not on a known day (a trip fund, a vet bill that will come) can be put on
+  hold from the new **Holds** group at the top of Bills. A hold counts as already spent, right after the bank
+  balance and before any payday, every day without being moved, and it never shows as late or "not scheduled"
+  unless you give it a date to use it by. Payments that a payee rule matches to it take what they cost off it
+  whatever their date, an unmatched payment offers it first in "Choose the rows it paid", and Charge to card moves
+  part of it to a card. Release puts the money back, Pay now turns it into a bill due today, All spent closes it.
+  When an allowance's month is over, reconcile now offers to keep what is left as a hold or move it to another
+  bill, besides releasing it. Backups carry holds. Also `add_row` with `hold`, `set_hold_date`, `pay_hold_now` and
+  `move_to` in `reconcile_apply` (API and MCP) (D-127).
+
+### Changed
+- **Bills shows where each pay period starts and ends.** Each payday's group now says "Starts at" (the balance once
+  the pay is in) and "Ends at" (what is left just before the next pay comes in), and the low when the balance dips
+  lower in between. The end counts everything before the next pay, set-asides and expected items too; it turns
+  amber below the cushion and red below $0. It replaces "Balance after", which counted only up to the last bill.
+  `get_paydays` (and `GET /api/v1/paydays`) gives each period's `balance_start` too.
+
+### Fixed
+- **Image:** the account tools (shadow-utils: `login.defs`, `passwd`) in the image are upgraded to Debian's fixed
+  version (CVE-2026-150246).
+
 ## 1.6.0 - 2026-12-09
 
 ### Added

@@ -27,7 +27,7 @@ from typing import Literal
 from .models import BankTxn, Budget, Kind, LedgerRow, RowState
 from .money import Cents
 
-__all__ = ['Cell', 'Line', 'Report', 'compute', 'months_back', 'row_figures']
+__all__ = ['Cell', 'Figure', 'Line', 'Report', 'compute', 'months_back', 'row_figures']
 
 Flag = Literal['', 'open', 'no_record', 'removed', 'changed', 'shared']
 Verdict = Literal['ok', 'over', 'under', 'open', 'none']
@@ -78,13 +78,13 @@ def months_back(today: date, n: int) -> tuple[date, ...]:
 
 
 @dataclass(frozen=True, slots=True)
-class _Fig:
+class Figure:
     planned: Cents
     actual: Cents | None
     flags: tuple[Flag, ...]
 
 
-def row_figures(budget: Budget, history: Sequence[BankTxn]) -> dict[str, _Fig]:
+def row_figures(budget: Budget, history: Sequence[BankTxn]) -> dict[str, Figure]:
     """Planned and actual (magnitudes) for every row that is not a card-bucket item."""
     txn_amount = {t.id: abs(t.amount) for t in history}
     charged: dict[str, list[LedgerRow]] = defaultdict(list)
@@ -101,7 +101,7 @@ def row_figures(budget: Budget, history: Sequence[BankTxn]) -> dict[str, _Fig]:
         if r.charge is None and r.state is RowState.CLEARED and r.cleared_txn_id:
             cleared_by[r.cleared_txn_id].append(r)
 
-    out: dict[str, _Fig] = {}
+    out: dict[str, Figure] = {}
     for r in budget.rows:
         if r.charge is None:
             out[r.id] = _figure(r, charged.get(r.id, ()), cleared_by, part_of, txn_amount)
@@ -109,7 +109,7 @@ def row_figures(budget: Budget, history: Sequence[BankTxn]) -> dict[str, _Fig]:
 
 
 def _figure(r: LedgerRow, items: Sequence[LedgerRow], cleared_by: dict[str, list[LedgerRow]],
-            part_of: dict[str, Cents], txn_amount: dict[str, Cents]) -> _Fig:
+            part_of: dict[str, Cents], txn_amount: dict[str, Cents]) -> Figure:
     flags: list[Flag] = []
     took = sum(i.charge.took for i in items if i.charge is not None)
     on_card = sum(abs(i.amount) + i.paid for i in items)       # what was really charged (D-119)
@@ -120,16 +120,16 @@ def _figure(r: LedgerRow, items: Sequence[LedgerRow], cleared_by: dict[str, list
         planned = abs(r.amount) + r.paid + took
     paid = r.paid + on_card
     if r.state is RowState.REMOVED:
-        return _Fig(planned, paid, ('removed',))
+        return Figure(planned, paid, ('removed',))
     if r.state is RowState.OPEN:
-        return _Fig(planned, paid, tuple(sorted({*flags, 'open'})))
+        return Figure(planned, paid, tuple(sorted({*flags, 'open'})))
     if r.cleared_txn_id is None:
         if paid:
-            return _Fig(planned, paid, tuple(sorted(flags)))
-        return _Fig(planned, None, tuple(sorted({*flags, 'no_record'})))
+            return Figure(planned, paid, tuple(sorted(flags)))
+        return Figure(planned, None, tuple(sorted({*flags, 'no_record'})))
     total = txn_amount.get(r.cleared_txn_id)
     if total is None:                                          # the posting is no longer in the history
-        return _Fig(planned, paid + abs(r.amount), tuple(sorted(flags)))
+        return Figure(planned, paid + abs(r.amount), tuple(sorted(flags)))
     together = cleared_by[r.cleared_txn_id]
     rest = max(0, total - part_of.get(r.cleared_txn_id, 0))
     if len(together) == 1:
@@ -147,7 +147,7 @@ def _figure(r: LedgerRow, items: Sequence[LedgerRow], cleared_by: dict[str, list
             for _, i in sorted(raw, key=lambda p: (-(p[0] % weight), p[1]))[:left]:
                 base[i] += 1
             share = base[r.id]
-    return _Fig(planned, paid + share, tuple(sorted(flags)))
+    return Figure(planned, paid + share, tuple(sorted(flags)))
 
 
 def _verdict(planned: Cents, actual: Cents | None, kind: Kind, bp: int, *, open_: bool) -> Verdict:
@@ -169,7 +169,7 @@ def compute(budget: Budget, history: Sequence[BankTxn], *, today: date, months: 
     first, bp = span[0], budget.settings.alerts.bill_variance_bp
     figs = row_figures(budget, history)
     series = {s.id: s for s in budget.series}
-    by_line: dict[str, dict[date, list[tuple[LedgerRow, _Fig]]]] = defaultdict(lambda: defaultdict(list))
+    by_line: dict[str, dict[date, list[tuple[LedgerRow, Figure]]]] = defaultdict(lambda: defaultdict(list))
     for r in budget.rows:
         if r.series_id is None or r.charge is not None or r.id not in figs:
             continue

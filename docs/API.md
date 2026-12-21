@@ -56,7 +56,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `get_summary` | read | Checkbook balance, forecast low and date, year end, bills due soon with no status, alerts |
 | `get_bank_connection` | read | The optional Plaid connection: linked banks, last sync, problems, postings waiting, and the bank's balance next to the checkbook's with the reason for a difference (`agree`, `postings`, `pending`, `unexplained`) and a plain-words `message` |
 | `sync_bank` | write | Sync with the banks linked through Plaid: new postings become one waiting bank upload (reconcile it as usual), card purchases go to the Card page. `refresh: true` asks the bank first (paid Plaid add-on; only when `get_bank_connection` says `can_refresh`) |
-| `get_paydays` | read | Money left before the next payday, the bills due before it, the pay periods after it; `card_buckets` |
+| `get_paydays` | read | Money left before the next payday, the bills due before it, the pay periods after it (each with `balance_start` once its pay is in, `balance_end` just before the next pay, and `low`); `card_buckets` |
 | `get_card_bucket` | read | Per credit card, what is already on it and still has to move from checking: items charged by hand (who, when) and, as automatic items, due autopay card bills and purchases the linked card showed (`source`: hand, autopay or card), with totals, and `credit`: money already moved that the next charges use up (D-119, D-120) |
 | `list_upcoming_bills` | read | Open rows due in the next `days` (late ones included), status and balance after each |
 | `get_forecast` | read | The balance after each date for the next `days`; the low in that window and over the whole forecast |
@@ -67,7 +67,11 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `get_payoff_plan` | read | Debt-free date with the household's saved payoff settings (the Debts page's), or any given in their place: avalanche or snowball, an extra each month or a budget line it follows (`extra_series`); promo verdicts and warnings |
 | `get_report` | read | Money in and out by group, planned or actual |
 | `get_goals` | read | Goals and progress: emergency fund, savings targets, debt-free countdown |
+| `get_funds` | read | Sinking funds: saved so far, the cost and due date, the next monthly set-aside, how the last cycle went (D-125) |
+| `set_sinking_fund` | write | Start a sinking fund on a yearly (or every-N-months) item (`opening`: already saved, cents), change where it waits (`account`: null = checking, set aside) or end it (`stop`) |
+| `release_fund` | write | Give back part of what a fund holds to spending (`amount`, cents) |
 | `get_checkup` | read | Each bill against what the bank shows |
+| `get_category_trends` | read | Spending per card category and spending cap, month by month, against the weekly budget lines or the cap (`months` 1-24, default 6) |
 | `get_budget_vs_actual` | read | Each recurring item, month by month: original budget against what was paid (`months` 1-24, default 6) |
 | `card_transfer_plan` | read | How much to move to a credit card: its open card-funded rows due through `through` (default the day before the next payday) and their total; `get_paydays` has `card_transfers` per period; `bucket` is what is already on the card |
 | `get_recap` | read | The monthly recap (`span` `month`) or year in review (`year`) for `period` (`YYYY-MM` or `YYYY`, default the last full one): money in and out against the period before, card spending against its budget, top payees, bills paid and open, new subscriptions, price changes, wins |
@@ -85,7 +89,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `set_bill_status` | write | Mark a bill autopay, manual (scheduled) or none |
 | `set_expected_item_status` | write | Mark an expected item done or open |
 | `change_row_amount` | write | Change one open row's amount (`expected_amount`: the amount you last read) |
-| `add_row` | write | Add a one-off income, bill or spending row, optionally after another row or paid by a card |
+| `add_row` | write | Add a one-off income, bill or spending row, optionally after another row or paid by a card. With `hold: true` and no `due` it is a hold (D-127): money out with no date that counts first, right after the bank balance, until it is spent, released (`remove_row`) or all spent (`mark_row_done`); `hold_by` is an optional latest date |
 | `remove_row` | write | Mark a row as not happening (undo with `undo_row_change`) |
 | `mark_row_done` | write | Mark a row already paid or received: in the bank but not matched, such as a refund (undo with `undo_row_change`) |
 | `undo_row_change` | write | Undo a row's Remove, Already paid or Change |
@@ -93,10 +97,12 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `undo_card_charge` | write | Take back one charge: the bucket item leaves and its amount goes back on its row |
 | `clear_card_credit` | write | The credit on a card was really paying it down: set it to nothing, so later charges count against checking again (D-120) |
 | `move_row` | write | List a row right after another (such as the payday that funds it) |
+| `set_hold_date` | write | Set or clear (`null`) a hold's latest date; after it the hold shows late |
+| `pay_hold_now` | write | A hold becomes an ordinary bill due today, to schedule and pay |
 | `list_uploads` | read | Uploaded exports and the saved column layouts |
 | `upload_bank_export` | write | Upload a CSV, OFX or QFX export as text (about 1 MB at most); `mapping` and `save_as` for a new CSV layout |
 | `reconcile_preview` | write | Dry run: auto matches, proposals P1, P2, ..., unknown lines and a `fingerprint`; a money-out line under `proposals` or `unknown` has `candidates`, the open rows the person may say it paid |
-| `reconcile_apply` | write | Apply the dry run with `accept: {"P1": "clear" \| "reduce"}`, all or nothing. `assign: {"<bank line id>": {"clear": ["<row id>"], "reduce": "<row id>"}}` is the person's own choice of rows for a line: they may total less than the payment, or more only when `reduce` names one larger row that keeps the rest |
+| `reconcile_apply` | write | Apply the dry run with `accept: {"P1": "clear" \| "reduce"}`, all or nothing. A `leftover` proposal (what an allowance did not use) takes `clear` (release it), `hold` (keep it as a hold) or `move` with `move_to: {"P3": "<row id>"}`, one of the proposal's `move_targets`. `assign: {"<bank line id>": {"clear": ["<row id>"], "reduce": "<row id>"}}` is the person's own choice of rows for a line: they may total less than the payment, or more only when `reduce` names one larger row that keeps the rest |
 | `upload_removal` | write | How many postings, over which dates, deleting an upload with its postings would remove |
 | `delete_upload` | write | Hide an upload (its postings stay in the history); `with_postings: true` deletes a waiting, unreconciled one and its postings |
 | `list_series` | read | Recurring income, bills and spending lines, and the credit cards that can pay one |
@@ -161,8 +167,13 @@ the forecast. Errors are
 | `POST /api/v1/debts/payoff` | read | Any of `{"method": "avalanche" \| "snowball", "extra", "extra_series", "once", "once_month", "include_mortgage"}` used in place of the saved settings; nothing is saved |
 | `GET /api/v1/report?view=planned` | read | `planned`, `actual` (last 12 full months) or `recent` (last 2) |
 | `GET /api/v1/goals` | read | |
+| `GET /api/v1/funds` | read | As `get_funds` |
+| `PUT /api/v1/series/{id}/fund` | write | `{"opening", "account"}`: start a sinking fund, or change where it waits |
+| `DELETE /api/v1/series/{id}/fund` | write | End the fund |
+| `POST /api/v1/series/{id}/fund/release` | write | `{"amount"}`: give back part of what it holds |
 | `GET /api/v1/checkup` | read | |
 | `GET /api/v1/budget-vs-actual?months=6` | read | As `get_budget_vs_actual` |
+| `GET /api/v1/category-trends?months=6` | read | As `get_category_trends` |
 | `GET /api/v1/cards/{id}/transfer` | read | `through` optional (default the day before the next payday); 404 for an id that is not a credit card |
 | `GET /api/v1/recap?span=month&period=2029-02` | read | As `get_recap` |
 | `GET /api/v1/recurring` | read | Subscriptions and recurring charges (as `list_recurring_charges`) |
@@ -173,16 +184,18 @@ the forecast. Errors are
 | `GET /api/v1/card/purchases` | read | `category`, `store`, `since`, `until` optional; `limit` 1 to 1000 (default 100) |
 | `PUT /api/v1/card/stores` | write | `{"store", "category"}`; the answer has a `note` when a keyword still wins (moving to `Other`) |
 | `PUT /api/v1/card/purchases/{id}` | write | `{"category": "<name>" \| null}` |
-| `POST /api/v1/rows` | write | `{"name", "kind": "income" \| "bill" \| "spending", "amount", "due", "after"?, "card"?}` |
+| `POST /api/v1/rows` | write | `{"name", "kind": "income" \| "bill" \| "spending", "amount", "due", "after"?, "card"?}`; a hold: `{"name", "kind", "amount", "hold": true, "hold_by"?}` with no `due` |
 | `POST /api/v1/rows/{id}/change` | write | `{"amount", "expected_amount"}`; 409 when the row changed since you read it |
 | `POST /api/v1/rows/{id}/remove` | write | `{"expected_amount"}` |
 | `POST /api/v1/rows/{id}/done` | write | `{"expected_amount"}`: already paid or received |
 | `POST /api/v1/rows/{id}/undo` | write | |
 | `POST /api/v1/rows/{id}/move` | write | `{"after": "<row id>"}` |
+| `POST /api/v1/rows/{id}/hold-by` | write | `{"hold_by": "YYYY-MM-DD" \| null}`: a hold's latest date |
+| `POST /api/v1/rows/{id}/pay-now` | write | A hold becomes an ordinary bill due today |
 | `GET /api/v1/uploads` | read | Uploads and saved layouts |
 | `POST /api/v1/uploads` | write | Multipart form: `file` (CSV, OFX or QFX), `kind` (`bank` or `card`), `profile_id`?, `mapping`? (JSON), `save_as`? |
 | `POST /api/v1/uploads/{id}/preview` | write | Reconcile dry run (nothing is saved) |
-| `POST /api/v1/uploads/{id}/apply` | write | `{"fingerprint", "accept": {"P1": "clear"}, "assign": {"<bank line id>": ["<row id>"]}}` (`assign` as in `reconcile_apply`; a plain list clears the rows); 409 when anything changed since the preview |
+| `POST /api/v1/uploads/{id}/apply` | write | `{"fingerprint", "accept": {"P1": "clear"}, "assign": {"<bank line id>": ["<row id>"]}, "move_to"?: {"P3": "<row id>"}}` (`assign` as in `reconcile_apply`; a plain list clears the rows); 409 when anything changed since the preview |
 | `GET /api/v1/uploads/{id}/removal` | write | What deleting it with its postings would remove: `can_delete`, `bank_postings`, `card_purchases`, `first`, `last` |
 | `DELETE /api/v1/uploads/{id}` | write | Hides it; its postings stay in the history. `?with_postings=true` deletes a waiting, unreconciled one and its postings |
 | `GET /api/v1/series` | read | Recurring items and the credit cards that can pay them |
