@@ -81,8 +81,48 @@ def test_summary_and_investments_are_not_debts():
     card = Account(id='c', name='Card', kind=AccountKind.CREDIT_CARD, balance=40000, apr_bp=2000, payment=5000)
     s = inv.summary([card, a, b], TODAY)
     assert [x.id for x in s.accounts] == ['a', 'b'] and s.total == 185000 and s.as_of == D(2029, 2, 1)
-    assert dict(s.changes)['all'].amount == 85000 and dict(s.by_account[1])['all'] is None
+    assert dict(s.changes)['all'].amount == 30000 and dict(s.by_account[1])['all'] is None
     assert total_debt([card, a, b]) == 40000
     assert [d.name for d in plan([card, a, b], method='avalanche', today=TODAY).result.debts] == ['Card']
     empty = inv.summary([card], TODAY)
     assert (empty.total, empty.as_of, empty.series) == (0, None, ())
+
+
+def test_an_account_added_later_is_no_growth():
+    """D-128: savings with two years of history, then a retirement plan and an IRA added with recent statements."""
+    today = D(2026, 12, 21)
+    sav = Account(id='sav', name='Savings', kind=AccountKind.INVESTMENT,
+                  history=tuple((D(2025 + m // 12, m % 12 + 1, 28), 25000) for m in range(24)))
+    ret = Account(id='ret', name='Retirement', kind=AccountKind.INVESTMENT,
+                  history=((D(2026, 6, 30), 45_000_000), (D(2026, 9, 30), 44_500_000), (D(2026, 12, 15), 44_200_000)))
+    ira = Account(id='ira', name='IRA', kind=AccountKind.INVESTMENT,
+                  history=((D(2026, 10, 31), 27_000_000), (D(2026, 11, 30), 26_600_000)))
+    ch = dict(inv.summary([sav, ret, ira], today).changes)
+    assert (ch['month'].amount, ch['month'].joined, ch['month'].moves) == (-700000, 0, ())
+    for k in ('quarter', 'year', 'all'):
+        assert (ch[k].amount, ch[k].pct_bp) == (-1_200_000, -167), k
+    assert (ch['quarter'].joined, [m.account_id for m in ch['quarter'].moves]) == (27_000_000, ['ira'])
+    assert (ch['year'].joined, ch['year'].left) == (72_000_000, 0)
+    assert [m.account_id for m in ch['all'].moves] == ['ret', 'ira']      # savings' first balance is the start
+
+
+def test_a_rollover_nets_out_and_an_emptied_account_leaves():
+    old = acct('old', (D(2028, 3, 1), 100000), (D(2029, 1, 1), 110000), (D(2029, 2, 1), 0))
+    new = acct('new', (D(2029, 2, 1), 110000), (D(2029, 3, 1), 112000))
+    c = dict(inv.summary([old, new], TODAY).changes)['all']
+    assert (c.amount, c.joined, c.left) == (12000, 110000, 110000)        # 10,000 in the old one, 2,000 in the new
+    assert [(m.account_id, m.added, m.amount) for m in c.moves] == [('new', True, 110000), ('old', False, 110000)]
+
+
+def test_moves_on_and_off_zero_and_one_added_today():
+    a = acct('a', (D(2028, 1, 1), 0), (D(2028, 3, 1), 5000), (D(2028, 6, 1), 0), (D(2028, 9, 1), 7000))
+    assert [(m.on, m.amount, m.added) for m in inv.moves([a])] == [
+        (D(2028, 3, 1), 5000, True), (D(2028, 6, 1), 5000, False), (D(2028, 9, 1), 7000, True)]
+    one = acct('one', (TODAY, 90000))
+    base = acct('b', (D(2028, 3, 1), 100000), (D(2029, 2, 1), 101000))
+    for _, c in inv.summary([base, one], TODAY).changes:
+        assert c is not None and (c.amount, c.joined) == (1000, 90000)           # the 90,000 is no gain
+    alone = inv.summary([one], TODAY)
+    assert all(c is None for _, c in alone.changes)
+    zero_start = inv.total_change(((D(2028, 1, 1), 0), (D(2029, 3, 1), 0)), (), TODAY, None)
+    assert zero_start is not None and zero_start.pct_bp is None

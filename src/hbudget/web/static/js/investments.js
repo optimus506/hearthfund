@@ -22,7 +22,17 @@ function kpis() {
       el('small', { text: data.as_of ? 'balances as of ' + longD(data.as_of) + ' or later' : '' })),
     ...Object.entries(PERIOD).map(([k, label]) => el('div', { class: 'kpi' + (tone(c[k]) === 'good' ? ' good' : '') },
       el('small', { text: label }), el('b', { class: 'num' + (tone(c[k]) === 'bad' ? ' neg' : ''), text: c[k] ? money(c[k].amount, true) : '—' }),
-      el('small', { text: c[k] ? [pct(c[k].pct_bp), 'from ' + money0(c[k].was) + ' on ' + longD(c[k].since)].filter(Boolean).join(' · ') : 'no balance that far back yet' }))));
+      el('small', { text: c[k] ? [pct(c[k].pct_bp), 'from ' + money0(c[k].was) + ' on ' + longD(c[k].since)].filter(Boolean).join(' · ') : 'no balance that far back yet' }),
+      c[k] && c[k].moves.length ? el('small', { class: 'muted moves', title: c[k].moves.map(moveText).join('\n'), text: leftOut(c[k]) }) : null)));
+}
+
+const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+const moveText = (m) => m.name + (m.added ? ' added ' : ' emptied ') + longD(m.on) + ' (' + money0(m.amount) + ')';
+// "Leaves out 2 accounts added and 1 account emptied": that money was there before, or still is, only not here
+function leftOut(c) {
+  const add = c.moves.filter((m) => m.added).length, gone = c.moves.length - add;
+  return 'Leaves out ' + [add ? plural(add, 'account') + ' added' : '', gone ? plural(gone, 'account') + ' emptied' : '']
+    .filter(Boolean).join(' and ');
 }
 
 // the chosen account's balances (or the total), cut to the chosen range; the balance before the range starts it
@@ -47,10 +57,13 @@ function chart() {
     return;
   }
   const name = acct ? acct.name : 'All accounts';
-  lineChart(host, [{ name, colour: '--accent', points: pts.map(([d, v]) => [d, v, null, 1]) }],
-    { label: name + ': balance over time', h: 260, lows: false, zero: false, straight: true, left: 76 });
-  const starts = new Set(data.accounts.map((a) => a.history.length && a.history[0][0]));
-  if (!acct && starts.size > 1) $('invNote').append(el('p', { class: 'muted small', text: 'The total steps up on the day an account gets its first balance: that money was there before, only not noted here.' }));
+  // on the total, the dates an account was added or emptied: a dot, and the hover names it
+  const shown = acct ? [] : data.moves.filter((m) => m.on >= pts[0][0] && m.on > data.series[0][0]);
+  const why = (d) => shown.filter((m) => m.on === d).map((m) => m.name + (m.added ? ' added' : ' emptied')).join(', ') || null;
+  lineChart(host, [{ name, colour: '--accent', points: pts.map(([d, v]) => [d, v, why(d), 1]) }],
+    { label: name + ': balance over time', h: 260, lows: false, zero: false, straight: true, left: 76,
+      marks: shown.map((m) => [m.on, moveText(m)]) });
+  if (shown.length) $('invNote').append(el('p', { class: 'muted small', text: 'A dot marks an account added or emptied. The total steps there, but the changes above leave those balances out: that money was there before, or still is, only not noted here.' }));
   $('invNote').append(el('details', {}, el('summary', { text: 'Show as a table' }),
     table(['Date', { t: 'Balance', r: true }, { t: 'Change', r: true }], pts.map(([d, v], i) => el('tr', {},
       el('td', { text: longD(d) }), el('td', { class: 'r num', text: money(v) }),

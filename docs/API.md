@@ -63,7 +63,7 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `can_we_afford` | read | Adds a purchase or extra income to the forecast without saving it: yes / tight / no |
 | `list_expected_items` | read | Money expected to come or go that the bank has not posted |
 | `get_debts` | read | Debts and loans (not checking or savings), with any promo's end date, APR after and deferred interest; for credit cards the limit (`limit_source` bank or typed), available credit and share used, and `credit_totals` over all cards (D-116) |
-| `get_investments` | read | Investment accounts: balance, where it comes from (`bank` or `typed`), its change over a month, a quarter, a year and since the start, the total and the total by date. A summary: a change includes money paid in or out |
+| `get_investments` | read | Investment accounts: balance, where it comes from (`bank` or `typed`), its change over a month, a quarter, a year and since the start, the total and the total by date. A summary: a change includes money paid in or out. The total's change leaves out the balance of an account added or emptied in the period (`joined`, `left`, `moves`); top-level `moves` lists every add and drop to $0 |
 | `get_payoff_plan` | read | Debt-free date with the household's saved payoff settings (the Debts page's), or any given in their place: avalanche or snowball, an extra each month or a budget line it follows (`extra_series`); promo verdicts and warnings |
 | `get_report` | read | Money in and out by group, planned or actual |
 | `get_goals` | read | Goals and progress: emergency fund, savings targets, debt-free countdown |

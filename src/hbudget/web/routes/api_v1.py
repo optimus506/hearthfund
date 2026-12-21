@@ -412,7 +412,8 @@ def op_update_debt(c: Caller, debt_id: str, fields: dict[str, Any], expected_bal
 
 def op_investments(c: Caller) -> dict[str, Any]:
     """What the investment accounts hold and how that changed: a summary, not advice. A change is the difference
-    between two balances, so it includes money paid in or taken out."""
+    between two balances, so it includes money paid in or taken out. The total's change leaves out the balance an
+    account brings when it is added and the one it takes when it drops to $0 (`joined`, `left`, `moves`)."""
     return hh.investments_list(c.m)
 
 

@@ -1,7 +1,8 @@
 // Balance-over-time line chart (hand-written SVG). series: [{points: [[iso, cents, row name, rows that day], ...],
 // name, colour, dash}]. One series gets an area fill; hovering shows a dot per series and the row behind the step.
 // opts: h, label, cushion, lows (false: no low marker), zero (false: no $0 line, and the axis need not start at
-// $0), straight (true: lines between the points, not steps), left (room for the axis labels).
+// $0), straight (true: lines between the points, not steps), left (room for the axis labels), marks ([[iso, text]]:
+// a hollow dot on the first series at each date, titled with the text).
 import { el, svg, money, money0, longD, parseD } from './api.js';
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -57,6 +58,12 @@ export function lineChart(host, series, opts = {}) {
       'text-anchor': left ? 'start' : 'end', class: 'lbl' }, root);
     t.textContent = (series.length > 1 ? s.name + ' low ' : 'Low ') + money0(pts[li].b);
   });
+  for (const [d, text] of opts.marks || []) {
+    const p = all[0].find((q) => q.d === d);
+    if (!p) continue;
+    const c = svg('circle', { cx: X(p.t), cy: Y(p.b), r: 5, fill: css('--surface'), stroke: css(series[0].colour || '--accent'), 'stroke-width': 2, class: 'mark' }, root);
+    svg('title', {}, c).textContent = text;
+  }
   const tip = el('div', { class: 'tip', hidden: true, 'aria-live': 'polite' });
   const cross = svg('line', { y1: T, y2: H - B, stroke: css('--ink-3'), visibility: 'hidden' }, root);
   const dots = series.map((s) => svg('circle', { r: 4, fill: css(s.colour || '--accent'), stroke: css('--surface'), 'stroke-width': 2, visibility: 'hidden' }, root));
