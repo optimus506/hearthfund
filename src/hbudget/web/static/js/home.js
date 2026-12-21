@@ -30,11 +30,14 @@ function renderPay() {
       el('small', { class: 'muted', text: daysTo(p.end) + (next && next.pay_in ? ' · ' + money(next.pay_in, true) + ' coming in' : '') })));
   // the bills themselves are in the check-in and on Bills (#98): here just how many, with a link
   const owed = p.pay_in ? el('p', { class: 'muted small', text: 'Counts ' + money(p.pay_in, true) + ' of earlier pay or expected money not in the bank yet.' }) : null;
-  const bills = p.rows.filter((r) => r.amount > 0);
+  const bills = p.rows.filter((r) => r.amount > 0 && !r.hold);
+  // holds (D-127): money with no date, counted first until it is spent or released
+  const holds = p.rows.filter((r) => r.hold && r.amount > 0);
   const count = el('p', { class: 'small' }, bills.length
     ? [(bills.length === 1 ? '1 bill' : bills.length + ' bills') + ' (' + money(bills.reduce((a, r) => a + r.amount, 0)) + ') due before payday. ',
       el('a', { href: '/h/' + page.hid + '/bills', text: 'See them on Bills' })]
-    : ['Nothing else is due before payday.']);
+    : ['Nothing else is due before payday.'],
+    holds.length ? ' ' + (holds.length === 1 ? '1 hold' : holds.length + ' holds') + ' (' + money(holds.reduce((a, r) => a + r.amount, 0)) + ') counted as already spent.' : null);
   box.replaceChildren(head, owed || '', buckets(), moves(p, 'coming up before payday'), count);
 }
 

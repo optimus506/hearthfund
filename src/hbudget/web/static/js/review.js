@@ -144,6 +144,9 @@ function renderPreview() {
     const choice = el('select', { id, 'aria-label': 'Decision for ' + pr.id },
       el('option', { value: '', text: 'Leave it' }), el('option', { value: 'clear', text: pr.kind === 'leftover' ? 'Release the leftover' : 'Clear the row' + (pr.rows.length > 1 ? 's' : '') }),
       pr.can_reduce ? el('option', { value: 'reduce', text: 'Reduce the row by the payment' }) : null,
+      // what an allowance did not use (D-127): keep it as a hold, or add it to another bill
+      pr.kind === 'leftover' ? el('option', { value: 'hold', text: 'Keep it as a hold' }) : null,
+      pr.kind === 'leftover' && (pr.move_targets || []).length ? el('option', { value: 'move', text: 'Move it to another bill…' }) : null,
       // the proposal is wrong or incomplete: the person ticks the rows the payment really paid
       pr.txn && pr.txn.amount < 0 && pr.candidates.length ? el('option', { value: 'pick', text: 'Choose the rows it paid…' }) : null);
     if (pr.group) choice.dataset.group = pr.group;
@@ -153,7 +156,12 @@ function renderPreview() {
       for (const other of document.querySelectorAll('select[data-group]')) {
         if (pr.group && other !== choice && other.dataset.group === pr.group) { if (choice.value) other.value = ''; other.disabled = !!choice.value; }
       }
-      slot.hidden = choice.value !== 'pick'; slot.replaceChildren();
+      slot.hidden = choice.value !== 'pick' && choice.value !== 'move'; slot.replaceChildren();
+      if (choice.value === 'move') {
+        slot.append(el('label', { class: 'small', for: 'mv-' + pr.id, text: 'Add the leftover to ' }),
+          el('select', { id: 'mv-' + pr.id }, ...pr.move_targets.map((r) => el('option', { value: r.id,
+            text: r.name + (r.hold ? ' (hold)' : ' ' + shortD(r.due)) + ' · ' + money(r.amount) }))));
+      }
       if (pr.txn) delete picks[pr.txn.id];
       if (choice.value === 'pick') { const pk = picker(pr.txn, pr.candidates, pr.rows.map((r) => r.id)); slot.append(pk); pk.refresh(); }
       else { document.querySelector('.picker')?.refresh(); checkApply(); }
@@ -187,13 +195,18 @@ function renderPreview() {
 
 async function apply(btn) {
   const accept = {};
-  for (const pr of preview.proposals) { const v = $('acc-' + pr.id).value; if (v && v !== 'pick') accept[pr.id] = v; }
+  const move_to = {};
+  for (const pr of preview.proposals) {
+    const v = $('acc-' + pr.id).value;
+    if (v && v !== 'pick') accept[pr.id] = v;
+    if (v === 'move') move_to[pr.id] = $('mv-' + pr.id).value;
+  }
   const assign = {};
   for (const [tid, pk] of Object.entries(picks)) {
     if (pk.rows.size) assign[tid] = { clear: [...pk.rows].filter((id) => id !== pk.keep), reduce: pk.keep || null };
   }
   try {
-    const r = await busy(btn, () => api('POST', '/reconcile/apply', { upload_id: current, accept, assign, fingerprint: preview.fingerprint }), 'Applying…');
+    const r = await busy(btn, () => api('POST', '/reconcile/apply', { upload_id: current, accept, assign, move_to, fingerprint: preview.fingerprint }), 'Applying…');
     $('recTitle').textContent = 'Applied';
     const done = 'Reconciled. The checkbook balance is now ' + money(r.balance) + '.';
     $('preview').replaceChildren(el('p', { class: 'msg ok', role: 'status', text: done }), el('div', { class: 'pre', text: r.report_md }),

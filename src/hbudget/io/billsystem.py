@@ -37,6 +37,7 @@ from hbudget.core.models import (
     Direction,
     ExpectedItem,
     FlowGroup,
+    Fund,
     Goal,
     Horizon,
     IncomeAlert,
@@ -401,7 +402,7 @@ def _series(s: Mapping[str, Any], kind: Kind, as_of: date, warnings: list[str],
         cycle_amounts=tuple(_cents(x) for x in s.get('cycle') or ()), active=bool(s.get('active', True)),
         notes=s.get('notes') or '', generated_through=watermarks.get(s['id']),
         labels=_labels(s.get('labels'), s['name']), no_schedule=bool(s.get('no_schedule', False)),
-        parts=_parts(s.get('parts'), s['name']))
+        parts=_parts(s.get('parts'), s['name']), fund=_fund(s.get('fund')))
 
 
 def _parts(raw: Any, name: str) -> tuple[Part, ...]:
@@ -410,6 +411,15 @@ def _parts(raw: Any, name: str) -> tuple[Part, ...]:
         return part_rules.clean({'name': p.get('name'), 'amount': _cents(p.get('amount', 0))} for p in raw or ())
     except ValueError as e:
         raise ImportProblem('%s: %s' % (name, e)) from None
+
+
+def _fund(raw: Any) -> Fund | None:
+    """A sinking fund (D-125): started (date), opening and released amounts in dollars, account (an id or null)."""
+    if not raw:
+        return None
+    return Fund(started=date.fromisoformat(raw['started']), opening=_cents(raw.get('opening', 0)),
+                account=raw.get('account'),
+                released=tuple((date.fromisoformat(x['date']), _cents(x['amount'])) for x in raw.get('released') or ()))
 
 
 def _opt_cents(v: object) -> Cents | None:
@@ -544,7 +554,7 @@ def _ledger_row(r: Mapping[str, Any]) -> LedgerRow:
         paid=_cents(r.get('paid', 0)), paid_txn_ids=tuple(r.get('paid_txns') or ()),
         paid_at_change=_cents(r.get('paid_at_change', 0)), cleared_txn_id=r.get('cleared_txn'),
         cleared_on=_d(r.get('cleared_on')), note=r.get('note') or '', labels=_labels(r.get('labels'), r['name']),
-        charge=_row_charge(r.get('charge')))
+        charge=_row_charge(r.get('charge')), hold=bool(r.get('hold', False)), hold_by=_d(r.get('hold_by')))
 
 
 def _row_charge(c: Mapping[str, Any] | None) -> Charge | None:
@@ -733,6 +743,9 @@ def _series_doc(s: Series) -> dict[str, object]:
         out['no_schedule'] = True
     if s.parts:
         out['parts'] = [{'name': p.name, 'amount': _m(p.amount)} for p in s.parts]
+    if s.fund:
+        out['fund'] = {'started': s.fund.started.isoformat(), 'opening': _m(s.fund.opening), 'account': s.fund.account,
+                       'released': [{'date': d.isoformat(), 'amount': _m(a)} for d, a in s.fund.released]}
     return out
 
 
@@ -813,6 +826,7 @@ def _row_doc(r: LedgerRow) -> dict[str, object]:
         'note': r.note, **({'labels': list(r.labels)} if r.labels else {}),
         **({'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': _m(r.charge.took),
                                 **({'auto': True} if r.charge.auto else {})}} if r.charge else {}),
+        **({'hold': True, 'hold_by': r.hold_by.isoformat() if r.hold_by else None} if r.hold else {}),
     }
 
 

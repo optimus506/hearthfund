@@ -154,6 +154,25 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.goto(h + '/bills')
         page.wait_for_selector('#groups .bill .name')
         assert 'Mortgage' in page.inner_text('#groups')
+        # each payday group shows the balance once the pay is in and just before the next pay
+        heads = page.locator('#groups .ghead .bal').all_inner_texts()
+        assert heads and all('Starts at' in t and 'Ends at' in t for t in heads)
+        # a hold (D-127): put on Bills, listed in its own group at the top, then released
+        page.click('.holdadd summary')
+        page.fill('#holdName', 'Vet visit')
+        page.fill('#holdAmount', '800.00')
+        page.click('text=Put a hold >> nth=-1')
+        page.wait_for_selector('.group.holds .bill .name:has-text("Vet visit")')
+        assert 'Held since' in page.inner_text('.group.holds')
+        page.click('.group.holds button:has-text("Change…")')
+        page.click('.group.holds button:has-text("Release")')
+        page.click('.group.holds button:has-text("Release $800.00?")')
+        page.wait_for_selector('.group.holds .released:has-text("Released")')
+        page.click('.group.holds .released button:has-text("Undo")')
+        page.wait_for_selector('.group.holds .bill:not(.released) .name:has-text("Vet visit")')
+        page.click('.group.holds button:has-text("Change…")')
+        page.click('.group.holds button:has-text("All spent")')
+        page.wait_for_selector('.group.holds .released:has-text("All spent")')
         page.goto(h + '/report')
         page.wait_for_selector('#flowKpis .kpi')
         page.click('text=Budget, next 12 months')
@@ -294,6 +313,12 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.wait_for_selector('#stores >> text=moved')
         page.click('#stores tr:has-text("KIOSK") button:has-text("1 purchase")')
         page.wait_for_selector('#stores td[colspan] table td >> text=KIOSK')
+        # category trends (D-126): the card purchases by category and month, moved store included
+        page.goto(h + '/checkup')
+        page.wait_for_selector('#ctTable tr.total >> text=Card categories')
+        trends = page.inner_text('#ctTable tbody')
+        assert 'Treats' in trends and '$5.00' in trends and 'no budget' in trends
+        page.screenshot(path=str(data / 'checkup-trends.png'), full_page=True)
         # Debts: payoff settings are the household's (D-112). This browser's old settings move over once, then the
         # extra can follow a budget line, and a reload (any browser) shows the same
         hid = h.rstrip('/').rsplit('/', 1)[-1]
@@ -466,6 +491,24 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.click('#sSave')
         page.wait_for_selector('#seriesList tr:has-text("Trash pickup") >> text=Every 4 months')
         page.wait_for_selector('#seriesList tr:has-text("Trash pickup") .parts-line >> text=Recycling $25.00')
+        # a sinking fund (D-125): offered for an every-4-months item, started with what is saved, shown on Goals
+        page.click('#seriesList tr:has-text("Trash pickup") >> text=Edit')
+        page.wait_for_selector('#sFundBox:not([hidden])')
+        page.check('#sFund')
+        page.fill('#sFundOpening', '20')
+        # the preview reads the form as typed: its first row (Dec 2031) is past the forecast
+        page.wait_for_selector('#sFundPreview:not([hidden]) >> text=No date falls within the forecast yet')
+        page.click('#sSave')
+        page.wait_for_selector('text=Saved. Future rows were updated.')
+        page.goto(h + '/goals')
+        page.wait_for_selector('#fundList .goalrow:has-text("Trash pickup") >> text=Set aside in checking')
+        assert '$20 in the fund; no cost coming up' in page.inner_text('#fundList')   # its first row is in 2031
+        page.click('#fundList .goalrow:has-text("Trash pickup") >> text=Give back…')
+        page.fill('#fundList input', '5')
+        page.click('#fundList >> text=Give back to spending')
+        page.wait_for_selector('#fundList >> text=$15 in the fund')
+        page.goto(h + '/series')
+        page.wait_for_selector('#seriesList tr:has-text("Trash pickup")')
         page.click('#seriesList tr:has-text("Trash pickup") >> text=Delete')
         page.click('#seriesList tr:has-text("Trash pickup") >> text=Delete future rows too?')
         page.wait_for_selector('#seriesList tr:has-text("Trash pickup")', state='detached')

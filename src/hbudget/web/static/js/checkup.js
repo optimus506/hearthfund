@@ -90,6 +90,45 @@ async function renderBva() {
 $('bvaMonths').addEventListener('change', () => renderBva().catch((e) => say(msg, e.message, 'err')));
 renderBva().catch((e) => say(msg, e.message, 'err'));
 
+// category trends (D-126): card categories against their weekly budget, then spending caps, a column per month
+const SOURCE = { card: 'Card categories', cap: 'Spending caps' };
+function ctCell(c, current) {
+  if (c.spent == null) return el('td', { class: 'r muted', text: '—', title: 'No history this month' });
+  const now = c.month === current;
+  return el('td', { class: 'r num' },
+    el('span', { class: c.over ? 'chip warn' : (now ? 'muted' : null), text: money(c.spent) + (now ? ' so far' : '') }),
+    c.cap == null ? null : el('small', { class: 'sub', text: 'of ' + money(c.cap) }));
+}
+function ctBasis(x) {
+  if (x.basis === 'week' || x.basis === 'month') return 'cap ' + money(x.cap_amount) + ' a ' + x.basis;
+  return x.basis === 'budget' ? 'weekly spending lines' : 'no budget';
+}
+async function renderCt() {
+  const n = $('ctMonths').value;
+  const { category_trends: r } = await api('GET', '/category-trends?months=' + encodeURIComponent(n));
+  if (!r.lines.length) {
+    $('ctTable').replaceChildren(el('div', { class: 'empty', text: 'No card spending or spending caps in these months yet.' }));
+    return;
+  }
+  const head = ['Category', ...r.months.map((m) => ({ t: fmtD(m, { month: 'short', year: '2-digit' }), r: true })), { t: 'Average', r: true }];
+  const rows = [];
+  for (const source of ['card', 'cap']) {
+    const lines = r.lines.filter((x) => x.source === source);
+    if (!lines.length) continue;
+    rows.push(el('tr', { class: 'total' }, el('td', { colspan: String(head.length) }, el('b', { text: SOURCE[source] }))));
+    for (const x of lines) {
+      rows.push(el('tr', {}, el('td', {}, x.name, el('small', { class: 'sub', text: ctBasis(x) })),
+        ...x.months.map((c) => ctCell(c, r.current)),
+        el('td', { class: 'r num' }, el('b', { text: x.average == null ? '—' : money(x.average) + '/mo' }),
+          x.months_over ? el('small', { class: 'sub', text: 'over in ' + x.months_over + (x.months_over === 1 ? ' month' : ' months') }) : null)));
+    }
+  }
+  $('ctTable').replaceChildren(table(head, rows),
+    el('p', { class: 'muted small', text: 'Flagged when over the budget or cap. The average leaves out this month while it runs.' }));
+}
+$('ctMonths').addEventListener('change', () => renderCt().catch((e) => say(msg, e.message, 'err')));
+renderCt().catch((e) => say(msg, e.message, 'err'));
+
 // spending caps: saved as soon as one is added or removed
 let setup = null;
 async function renderCaps() {
@@ -103,7 +142,7 @@ async function renderCaps() {
   $('capRules').replaceChildren(...setup.rules.map((r) => el('option', { value: r.id, text: r.name })));
 }
 async function saveCaps(caps, where) {
-  try { await api('PUT', '/caps', { caps }); await Promise.all([renderCaps(), render()]); return true; }
+  try { await api('PUT', '/caps', { caps }); await Promise.all([renderCaps(), render(), renderCt()]); return true; }
   catch (e) { say(where && where.isConnected ? where : msg, e.message, 'err'); return false; }
 }
 $('capForm').hidden = !can('editor');

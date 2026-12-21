@@ -613,6 +613,52 @@
           "maxItems": 5,
           "description": "Short free-text labels shown as chips on its rows, e.g. [\"blue card\"]"
         },
+        "fund": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "started"
+          ],
+          "description": "A sinking fund: saves monthly toward this yearly (or every-N-months) cost, spread evenly up to the due date (D-125).",
+          "properties": {
+            "started": {
+              "$ref": "#/$defs/date",
+              "description": "Saving began on this day; set-asides fall on the 1st of each later month"
+            },
+            "opening": {
+              "$ref": "#/$defs/money",
+              "description": "Already put aside when it started"
+            },
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "null: the money waits in checking, set aside; else the id of the account it is moved to"
+            },
+            "released": {
+              "type": "array",
+              "maxItems": 100,
+              "description": "Leftovers given back to spending",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "date",
+                  "amount"
+                ],
+                "properties": {
+                  "date": {
+                    "$ref": "#/$defs/date"
+                  },
+                  "amount": {
+                    "$ref": "#/$defs/money"
+                  }
+                }
+              }
+            }
+          }
+        },
         "parts": {
           "type": "array",
           "maxItems": 30,
@@ -1340,6 +1386,18 @@
           },
           "maxItems": 5,
           "description": "This row's own labels, shown after its recurring item's"
+        },
+        "hold": {
+          "type": "boolean",
+          "description": "A hold (D-127): money out with no date that counts first in the forecast, right after the bank balance, until it is spent, released or past `hold_by`."
+        },
+        "hold_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "A hold's latest date: after it the hold shows late and asks to be released or paid."
         },
         "charge": {
           "type": "object",

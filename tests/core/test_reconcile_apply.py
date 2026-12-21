@@ -7,7 +7,7 @@ from recon_fixture import export, household
 from factories import D, budget, chain, row, rule, schedule, series
 from hbudget.core.forecast import compute
 from hbudget.core.models import Direction, Horizon, RowState
-from hbudget.core.reconcile import apply, assignable, match, prepare, report
+from hbudget.core.reconcile import apply, assignable, match, move_targets, prepare, report
 
 
 def setup():
@@ -134,8 +134,38 @@ def test_apply_allowance_and_release_the_leftover():
     freed = apply(b, res, {p.id: 'clear'}, today=D(2029, 4, 2))
     s3 = {r.id: r for r in freed.budget.rows}['s3']
     assert s3.state is RowState.CLEARED and s3.cleared_txn_id is None
-    with pytest.raises(ValueError, match='partial'):
+    with pytest.raises(ValueError, match='release the leftover'):
         apply(b, res, {p.id: 'reduce'}, today=D(2029, 4, 2))
+
+
+def test_leftover_kept_as_a_hold_or_moved_to_another_row():
+    """D-127: what an allowance did not use can become a hold, or be added to another open row."""
+    from test_reconcile_match import allowance_budget
+
+    from factories import chain
+    b = allowance_budget()
+    res = match(b, prepare(chain(100000, [('a', D(2029, 3, 2), -999, 'PROCESSOR'),
+                                          ('x', D(2029, 4, 1), -10, 'OTHER')]), b))
+    [p] = res.proposals
+    left = 15500 - 999
+    held = apply(b, res, {p.id: 'hold'}, today=D(2029, 4, 2))
+    rows = {r.id: r for r in held.budget.rows}
+    assert rows['s3'].state is RowState.CLEARED
+    h = rows['s3:hold']
+    assert h.hold and h.amount == left and h.state is RowState.OPEN and h.name.endswith('(left from March)')
+    # the hold counts first in the forecast after the reconciliation
+    assert held.forecast_after.points[0].row_id == 's3:hold'
+    # moved: the next month's row takes it (the same item's rows come first)
+    targets = move_targets(b, p)
+    assert targets[0] == 's4'
+    moved = apply(b, res, {p.id: 'move'}, today=D(2029, 4, 2), move_to={p.id: 's4'})
+    rows = {r.id: r for r in moved.budget.rows}
+    assert rows['s3'].state is RowState.CLEARED and rows['s4'].amount == 15500 + left
+    assert rows['s4'].amount_was == 15500
+    with pytest.raises(ValueError, match='open bill or spending row'):
+        apply(b, res, {p.id: 'move'}, today=D(2029, 4, 2), move_to={})
+    with pytest.raises(ValueError, match='its own row'):
+        apply(b, res, {p.id: 'move'}, today=D(2029, 4, 2), move_to={p.id: 's3'})
 
 
 def test_accepting_a_same_amount_offer_clears_the_bill_and_the_line_is_no_longer_unbudgeted():

@@ -253,8 +253,8 @@ def op_forecast(c: Caller, days: int = 90) -> dict[str, Any]:
 
 def op_paydays(c: Caller) -> dict[str, Any]:
     h = hh.get_home(c.m)
-    return {'today': h['today'], 'periods': [{**{k: p[k] for k in ('start', 'end', 'pay_in', 'out', 'balance_end',
-                                                                     'low')},
+    return {'today': h['today'], 'periods': [{**{k: p[k] for k in ('start', 'end', 'pay_in', 'out',
+                                                                     'balance_start', 'balance_end', 'low')},
                                               'bills': [_bill(r) for r in p['rows']],
                                               'card_transfers': p['transfers']} for p in h['periods']],
             'card_buckets': h['buckets']}
@@ -537,6 +537,12 @@ def op_budget_vs_actual(c: Caller, months: int = 6) -> dict[str, Any]:
     return hh.get_budget_vs_actual(c.m, months)
 
 
+def op_category_trends(c: Caller, months: int = 6) -> dict[str, Any]:
+    if not isinstance(months, int) or not 1 <= months <= 24:
+        raise ApiError(400, 'invalid', 'months is a whole number from 1 to 24.')
+    return hh.get_category_trends(c.m, months)
+
+
 # ---------------------------------------------------------------- card spending (the Card page; #33, D-083)
 
 MAX_PERIODS = 120
@@ -554,6 +560,26 @@ def op_recap(c: Caller, span: Literal['month', 'year'] = 'month', period: str | 
     if period is not None and not re.fullmatch(r'\d{4}(-\d{2})?', period):
         raise ApiError(400, 'invalid', 'period is YYYY-MM (or YYYY for a year).')
     return hh.get_recap(c.m, span=span, period=period)
+
+
+def op_funds(c: Caller) -> dict[str, Any]:
+    return hh.get_funds(c.m)
+
+
+def op_set_fund(c: Caller, series_id: str, opening: int = 0, account: str | None = None,
+                stop: bool = False) -> dict[str, Any]:
+    """Start a sinking fund on a yearly item, change where its money waits, or stop it (D-125)."""
+    require(c, 'editor')
+    with c.writing():
+        if stop:
+            return hh.delete_fund(series_id, c.m)
+        return hh.put_fund(series_id, hh.FundBody.model_validate({'opening': opening, 'account': account}), c.m)
+
+
+def op_release_fund(c: Caller, series_id: str, amount: int) -> dict[str, Any]:
+    require(c, 'editor')
+    with c.writing():
+        return hh.release_fund(series_id, hh.ReleaseBody.model_validate({'amount': amount}), c.m)
 
 
 def op_hide_recurring(c: Caller, source: Literal['bank', 'card'], payee: str, hidden: bool) -> dict[str, Any]:
@@ -644,12 +670,26 @@ def op_change_row(c: Caller, row_id: str, amount: int, expected_amount: int) -> 
         return hh.row_change(row_id, hh.ChangeBody(amount=amount, expected_amount=was), c.m)
 
 
-def op_add_row(c: Caller, name: str, kind: str, amount: int, due: str, after: str | None = None,
-               card: str | None = None) -> dict[str, Any]:
+def op_add_row(c: Caller, name: str, kind: str, amount: int, due: str | None = None, after: str | None = None,
+               card: str | None = None, hold: bool = False, hold_by: str | None = None) -> dict[str, Any]:
     require(c, 'editor')
-    body = hh.NewRowBody(name=name, kind=kind, amount=amount, due=due, after=after, card=card)  # type: ignore[arg-type]
+    body = hh.NewRowBody(name=name, kind=kind, amount=amount, due=due, after=after, card=card,  # type: ignore[arg-type]
+                         hold=hold, hold_by=hold_by)  # type: ignore[arg-type]
     with c.writing():
         return hh.row_add(body, c.m)
+
+
+def op_set_hold_by(c: Caller, row_id: str, hold_by: str | None = None) -> dict[str, Any]:
+    require(c, 'editor')
+    body = hh.HoldByBody(hold_by=hold_by)  # type: ignore[arg-type]
+    with c.writing():
+        return hh.row_hold_by(row_id, body, c.m)
+
+
+def op_pay_hold_now(c: Caller, row_id: str) -> dict[str, Any]:
+    require(c, 'editor')
+    with c.writing():
+        return hh.row_pay_now(row_id, c.m)
 
 
 def op_remove_row(c: Caller, row_id: str, expected_amount: int) -> dict[str, Any]:
@@ -761,11 +801,13 @@ def op_reconcile_preview(c: Caller, upload_id: str) -> dict[str, Any]:
 
 
 def op_reconcile_apply(c: Caller, upload_id: str, fingerprint: str, accept: dict[str, Any],
-                       assign: dict[str, Any] | None = None) -> dict[str, Any]:
+                       assign: dict[str, Any] | None = None, move_to: dict[str, str] | None = None) -> dict[str, Any]:
     require(c, 'editor')
-    body = rc.ApplyBody(upload_id=upload_id, fingerprint=fingerprint, accept=accept, assign=assign or {})
+    body = rc.ApplyBody(upload_id=upload_id, fingerprint=fingerprint, accept=accept, assign=assign or {},
+                        move_to=move_to or {})
     with c.writing():
-        return limited(c, lambda: rc.apply(c.m, body.upload_id, body.fingerprint, body.accept, body.assign))
+        return limited(c, lambda: rc.apply(c.m, body.upload_id, body.fingerprint, body.accept, body.assign,
+                                           body.move_to))
 
 
 def op_reconciliations(c: Caller) -> dict[str, Any]:
@@ -1098,6 +1140,12 @@ def budget_vs_actual(c: Reader, months: Annotated[int, Query(ge=1, le=24)] = 6) 
     return op_budget_vs_actual(c, months)
 
 
+@router.get('/category-trends', summary='Spending per card category and spending cap, month by month, against the '
+            'budget or cap (months 1-24, default 6, the current month included)')
+def category_trends(c: Reader, months: Annotated[int, Query(ge=1, le=24)] = 6) -> dict[str, Any]:
+    return op_category_trends(c, months)
+
+
 @router.get('/recap', summary='The monthly recap or the year in review (span month or year, period YYYY-MM or YYYY)')
 def recap(c: Reader, span: Literal['month', 'year'] = 'month',
           period: str | None = Query(default=None, pattern=r'^\d{4}(-\d{2})?$')) -> dict[str, Any]:
@@ -1171,14 +1219,25 @@ class RemoveRow(hh.Body):
 
 class ApplyBody(hh.Body):
     fingerprint: str = Field(max_length=64)
-    accept: dict[Annotated[str, Field(max_length=20)], Literal['clear', 'reduce']] = Field(default_factory=dict,
-                                                                                          max_length=200)
+    accept: rc.AcceptMap = Field(default_factory=dict, max_length=200)
     assign: rc.AssignMap = Field(default_factory=dict, max_length=200)
+    move_to: rc.MoveMap = Field(default_factory=dict, max_length=200)
 
 
 @router.post('/rows', summary='Add a one-off row (income, bill or spending)')
 def row_add(body: hh.NewRowBody, c: Writer) -> dict[str, Any]:
-    return op_add_row(c, body.name, body.kind, body.amount, body.due.isoformat(), body.after, body.card)
+    return op_add_row(c, body.name, body.kind, body.amount, body.due.isoformat() if body.due else None, body.after,
+                      body.card, body.hold, body.hold_by.isoformat() if body.hold_by else None)
+
+
+@router.post('/rows/{row_id}/hold-by', summary="Change or clear a hold's latest date")
+def row_hold_by(row_id: str, body: hh.HoldByBody, c: Writer) -> dict[str, Any]:
+    return op_set_hold_by(c, row_id, body.hold_by.isoformat() if body.hold_by else None)
+
+
+@router.post('/rows/{row_id}/pay-now', summary='A hold becomes an ordinary bill due today')
+def row_pay_now(row_id: str, c: Writer) -> dict[str, Any]:
+    return op_pay_hold_now(c, row_id)
 
 
 @router.post('/rows/{row_id}/change', summary='Change an open row\'s amount')
@@ -1254,7 +1313,7 @@ def reconcile_preview(upload_id: str, c: Writer) -> dict[str, Any]:
 def reconcile_apply(upload_id: str, body: ApplyBody, c: Writer) -> dict[str, Any]:
     return op_reconcile_apply(c, upload_id, body.fingerprint, body.accept,
                               {k: (v.model_dump() if isinstance(v, rc.AssignBody) else v)
-                               for k, v in body.assign.items()})
+                               for k, v in body.assign.items()}, body.move_to)
 
 
 class SeriesDetails(hh.Body):
@@ -1289,6 +1348,26 @@ def series_add(body: hh.SeriesBody, c: Writer) -> dict[str, Any]:
               summary='Change a series\' card, debt link, status, group, notes, labels or no_schedule (amounts kept)')
 def series_details(series_id: str, body: SeriesDetails, c: Writer) -> dict[str, Any]:
     return op_series_details(c, series_id, body.model_dump(exclude_unset=True))
+
+
+@router.get('/funds', summary='Sinking funds: saved so far, the cost they save for, the next monthly set-aside')
+def funds(c: Reader) -> dict[str, Any]:
+    return op_funds(c)
+
+
+@router.put('/series/{series_id}/fund', summary='Start a sinking fund on a yearly item, or change where it waits')
+def set_fund(series_id: str, body: hh.FundBody, c: Writer) -> dict[str, Any]:
+    return op_set_fund(c, series_id, body.opening, body.account)
+
+
+@router.delete('/series/{series_id}/fund', summary='Stop a sinking fund')
+def stop_fund(series_id: str, c: Writer) -> dict[str, Any]:
+    return op_set_fund(c, series_id, stop=True)
+
+
+@router.post('/series/{series_id}/fund/release', summary='Give back part of what a sinking fund holds to spending')
+def release_fund(series_id: str, body: hh.ReleaseBody, c: Writer) -> dict[str, Any]:
+    return op_release_fund(c, series_id, body.amount)
 
 
 @router.get('/rules', summary='Payee rules, in the order they are tried')

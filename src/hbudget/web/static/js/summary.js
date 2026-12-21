@@ -16,7 +16,8 @@ export function renderSummary(s) {
   if (strip.classList.contains('slim')) { slim(strip, s, lowCls, link); return; }
   const lowSub = [s.low_date ? longD(s.low_date) : '', ex ? 'with ' + ex + ' expected' : ''].filter(Boolean).join(' · ');
   strip.replaceChildren(
-    stat('Checkbook', money(s.balance), s.reconciled_through ? 'reconciled through ' + longD(s.reconciled_through) : 'as of ' + longD(s.as_of)),
+    stat('Checkbook', money(s.balance), (s.reconciled_through ? 'reconciled through ' + longD(s.reconciled_through) : 'as of ' + longD(s.as_of))
+      + (s.set_aside ? ' · ' + money(s.set_aside) + ' set aside' : '')),   // sinking funds held in checking (D-125)
     stat('Forecast low', money(s.low), lowSub, lowCls),
     stat(ye ? 'Year end ' + ye.year : 'End', money(ye ? ye.balance : s.end), ye ? '' : (s.end_date ? longD(s.end_date) : ''), (ye ? ye.balance : s.end) < 0 ? 'bad' : ''),
     stat('Not scheduled', money(un.total), un.count ? (un.count === 1 ? '1 bill' : un.count + ' bills') + ' due within ' + un.days + ' days'

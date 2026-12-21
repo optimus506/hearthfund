@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
+from . import sinking
 from .ledger import ordered
 from .models import Budget, Kind, LedgerRow, RowState, WhatIf
 from .money import Cents
@@ -70,10 +71,22 @@ def compute(budget: Budget, *, today: date, include_expected: bool = True, whati
             key = (moved[r.id], r.card or '')
             to_card[key] = to_card.get(key, 0) + amount
             amount = 0
+        if r.hold:
+            # a hold (D-127) counts first, right after the bank balance, on the balance date, whatever its date
+            items.append(((date.min, 0, r.seq, r.id, 0), r.id, r.name, r.due_date, budget.as_of, amount))
+            continue
         items.append(((r.order_date, 0, r.seq, r.id, 0), r.id, r.name, r.due_date, r.order_date, amount))
     names = {a.id: a.name for a in budget.accounts}
     virtual: list[tuple[str, Cents, date]] = [('Move to ' + names.get(card, card), total, payday)
                                              for (payday, card), total in to_card.items()]
+    # sinking funds (D-125): what they hold back, set aside or move each month, and pay back when their row is due
+    funds = sinking.statuses(budget, on=budget.as_of, paid=budget.txn_amounts)
+    keys = {r.id: (r.order_date, r.seq) for r in budget.rows}
+    for n, (label, amount, when, before) in enumerate(sinking.forecast_items(budget, funds, names)):
+        od = max(when, budget.as_of)
+        # a fund's payment goes in just before the row it pays, so the row's date never dips by the whole cost
+        sort_key = (od, 0, keys[before][1], before, -1) if before in keys else (od, 1, 0, label, -1 - n)
+        items.append((sort_key, None, label, when, od, amount))
     if include_expected:
         virtual += [(e.label, e.amount if e.direction == 'out' else -e.amount, e.date)
                     for e in budget.expected if e.status == 'open']

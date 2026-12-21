@@ -190,6 +190,13 @@ TOOLS = [
          'shared (one posting paid several rows; split by amount). verdict ok/over/under uses the variance setting.',
          'viewer', {'months': {'type': 'integer', 'minimum': 1, 'maximum': 24, 'default': 6}}, (),
          lambda c, months=6: v1.op_budget_vs_actual(c, months)),
+    Tool('get_category_trends', 'Category trends', 'Spending month by month against a cap: each card category '
+         '(source card) against its weekly spending lines added up per month (basis budget; basis empty = no '
+         'budget, cap null), then each spending cap (source cap: bank postings under its payee rules) against the '
+         'cap (a weekly cap counts the weeks that start in the month). spent null = no history that month. The '
+         'current month is spent so far against the whole month. Use it for "are we over on groceries lately?".',
+         'viewer', {'months': {'type': 'integer', 'minimum': 1, 'maximum': 24, 'default': 6}}, (),
+         lambda c, months=6: v1.op_category_trends(c, months)),
     Tool('card_transfer_plan', 'Card transfer', 'How much to move from checking to a credit card: its open '
          'card-funded rows (bills and spending paid with the card) due through `through` (default: the day before '
          'the next payday), late ones included, and their total. get_paydays has the same per pay period as '
@@ -310,12 +317,24 @@ TOOLS = [
          lambda c, row_id, amount, expected_amount: v1.op_change_row(c, row_id, amount, expected_amount)),
     Tool('add_row', 'Add a one-off row', 'Add a one-off income, bill or spending row on a date (not repeated). '
          '`after` lists it right after another row on or after that date, such as the payday that funds it; `card` '
-         'is a credit-card debt id when the card pays it. Needs a write token.', 'editor',
+         'is a credit-card debt id when the card pays it. With `hold: true` (and no `due`) it is a hold: bill or '
+         'spending money with no date (a trip fund, a vet bill that will come) that the forecast counts first, '
+         'right after the bank balance, until it is spent, released (remove_row) or paid (mark_row_done); '
+         'matching postings of any date take what they cost off it. `hold_by` is its optional latest date. '
+         'Needs a write token.', 'editor',
          {'name': {'type': 'string', 'minLength': 1, 'maxLength': 60},
           'kind': {'type': 'string', 'enum': ['income', 'bill', 'spending']}, 'amount': CENTS, 'due': DATE,
-          'after': ID, 'card': {'type': 'string', 'maxLength': 40}}, ('name', 'kind', 'amount', 'due'),
-         lambda c, name, kind, amount, due, after=None, card=None: v1.op_add_row(c, name, kind, amount, due, after,
-                                                                              card), idempotent=False),
+          'after': ID, 'card': {'type': 'string', 'maxLength': 40}, 'hold': {'type': 'boolean'}, 'hold_by': DATE},
+         ('name', 'kind', 'amount'),
+         lambda c, name, kind, amount, due=None, after=None, card=None, hold=False, hold_by=None: v1.op_add_row(
+             c, name, kind, amount, due, after, card, hold, hold_by), idempotent=False),
+    Tool('set_hold_date', "Change a hold's latest date", 'Set or clear (null) the latest date of a hold (see '
+         'add_row): after it the hold shows late and asks to be released or paid. Needs a write token.', 'editor',
+         {'row_id': ID, 'hold_by': {'type': ['string', 'null'], 'format': 'date'}}, ('row_id',),
+         lambda c, row_id, hold_by=None: v1.op_set_hold_by(c, row_id, hold_by)),
+    Tool('pay_hold_now', 'Pay a hold now', 'A hold becomes an ordinary bill due today, to schedule and pay like any '
+         'other (to put its money back instead, remove_row releases it). Needs a write token.', 'editor',
+         {'row_id': ID}, ('row_id',), lambda c, row_id: v1.op_pay_hold_now(c, row_id)),
     Tool('remove_row', 'Remove a row', 'Mark one open row as not happening (it leaves the forecast; for one already '
          'in the bank use mark_row_done). It stays in '
          'the budget as removed, so undo_row_change brings it back. `expected_amount` as for change_row_amount. '
@@ -392,8 +411,15 @@ TOOLS = [
          'more, unless `reduce` names one larger row that takes the rest of the payment and stays open with '
          'what is left. Ask the person; never guess. Needs a write token.', 'editor',
          {'upload_id': ID, 'fingerprint': {'type': 'string', 'maxLength': 64},
-          'accept': {'type': 'object', 'additionalProperties': {'type': 'string', 'enum': ['clear', 'reduce']},
-                     'description': 'Proposal id to clear or reduce, e.g. {"P1": "clear"}'},
+          'accept': {'type': 'object', 'additionalProperties': {'type': 'string',
+                                                                'enum': ['clear', 'reduce', 'hold', 'move']},
+                     'description': 'Proposal id to clear or reduce, e.g. {"P1": "clear"}. A `leftover` proposal '
+                                    '(what an allowance did not use when its month ended): clear releases it, hold '
+                                    'keeps it as a hold that counts first until spent, move adds it to the row '
+                                    '`move_to` names'},
+          'move_to': {'type': 'object', 'additionalProperties': {'type': 'string', 'maxLength': 120},
+                      'description': 'Leftover proposal id to the open row it moves to, one of its `move_targets`, '
+                                     'e.g. {"P3": "<row id>"}'},
           'assign': {'type': 'object', 'additionalProperties': {
               'type': 'object', 'additionalProperties': False, 'properties': {
                   'clear': {'type': 'array', 'maxItems': 40, 'items': {'type': 'string', 'maxLength': 120}},
@@ -401,8 +427,8 @@ TOOLS = [
               'description': 'Bank line id (txn.id) to the row ids it paid, e.g. {"<txn id>": {"clear": '
                              '["<row id>"], "reduce": "<row id>"}}; do not also accept a proposal of that line'}},
          ('upload_id', 'fingerprint'),
-         lambda c, upload_id, fingerprint, accept=None, assign=None: v1.op_reconcile_apply(
-             c, upload_id, fingerprint, accept or {}, assign), destructive=True),
+         lambda c, upload_id, fingerprint, accept=None, assign=None, move_to=None: v1.op_reconcile_apply(
+             c, upload_id, fingerprint, accept or {}, assign, move_to), destructive=True),
     Tool('delete_upload', 'Hide or delete an upload', 'Hide an uploaded export: it leaves the list and its postings '
          'stay in the history behind Report, Check-up, Recap and Subscriptions. Only for a wrong file (another '
          'account, say), `with_postings: true` deletes a waiting, unreconciled export together with the postings no '
@@ -456,6 +482,22 @@ TOOLS = [
           'group': {'type': ['string', 'null'], 'maxLength': 40}, 'notes': {'type': 'string', 'maxLength': 1000},
           'labels': LABELS, 'no_schedule': {'type': 'boolean'}, 'parts': PARTS},
          ('series_id',), lambda c, series_id, **f: v1.op_series_details(c, series_id, f)),
+    # sinking funds (D-125)
+    Tool('get_funds', 'Sinking funds', 'Each sinking fund: saved so far, the cost it saves for and when it is due, '
+         'the next monthly set-aside (`monthly`, `next_on`), and how the last cycle went (`last_paid`, `last_over`: '
+         'how much more than saved it cost). `account` null = the money waits in checking, set aside (`set_aside` is '
+         'their total, held back from the forecast). Amounts in cents.', 'viewer', {}, (), lambda c: v1.op_funds(c)),
+    Tool('set_sinking_fund', 'Start or change a sinking fund', 'Save monthly toward a yearly (or every-N-months) bill '
+         'or spending line, spread evenly up to its due date. `opening`: already saved (cents, only when starting). '
+         '`account`: null keeps the money in checking, set aside; or a savings/investment account id (get_debts and '
+         'Money list them) it is moved to each month. `stop`: true ends the fund. Needs a write token.', 'editor',
+         {'series_id': ID, 'opening': {'type': 'integer', 'minimum': 0}, 'account': {'type': ['string', 'null']},
+          'stop': {'type': 'boolean'}}, ('series_id',),
+         lambda c, series_id, **f: v1.op_set_fund(c, series_id, **f)),
+    Tool('release_fund', 'Give back a fund leftover', 'Give back part of what a sinking fund holds (e.g. what was '
+         'left after the cost came in lower) to spending. `amount` in cents, at most what it holds. Needs a write '
+         'token.', 'editor', {'series_id': ID, 'amount': {'type': 'integer', 'minimum': 1}}, ('series_id', 'amount'),
+         lambda c, series_id, amount: v1.op_release_fund(c, series_id, amount)),
     # payee rules, like the Rules page
     Tool('list_rules', 'Payee rules', 'The rules that sort bank lines when reconciling, in the order they are tried '
          '(the first that matches wins), and the series ids and row names a rule can clear.', 'viewer', {}, (),

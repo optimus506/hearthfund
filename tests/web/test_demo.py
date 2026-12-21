@@ -43,6 +43,9 @@ def test_every_tab_has_data_and_the_export_reconciles(app, tmp_path, today):
     bva = c.api('GET', '/budget-vs-actual').json()['budget_vs_actual']
     assert len(bva['months']) == 6 and bva['lines'] and bva['totals']
     assert c.api('GET', '/budget-vs-actual?months=25').status_code == 400
+    ct = c.api('GET', '/category-trends?months=12').json()['category_trends']
+    assert {x['source'] for x in ct['lines']} == {'card', 'cap'}
+    assert any(m['spent'] for x in ct['lines'] for m in x['months'])
     assert c.api('GET', '/card').json()['summary']['weeks']
     assert c.api('GET', '/rules').json()['rules']
     assert c.api('GET', '/expected').json()['items']

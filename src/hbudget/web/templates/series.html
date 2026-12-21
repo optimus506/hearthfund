@@ -32,6 +32,11 @@
       <small class="muted">A few short words shown as chips on every row of this item, on Bills and on Home. A row paid with a card gets its "on (card)" chip by itself.</small></div>
     <div class="field"><label for="sNoSchedule"><input id="sNoSchedule" type="checkbox"> Nothing to schedule</label>
       <small class="muted">For a line no payment is set up for, such as an allowance its charges pay down: its rows stay out of the "not scheduled" alert and the check-in list.</small></div>
+    <div class="field wide" id="sFundBox" hidden><label for="sFund"><input id="sFund" type="checkbox"> Save for this monthly (sinking fund)</label>
+      <small class="muted">An even share is set aside on the 1st of each month until it is due, so that month does not take the whole cost. Progress is on Goals. The first date above is when the bill is paid, not when saving starts.</small>
+      <p class="small fund-preview" id="sFundPreview" aria-live="polite" hidden></p></div>
+    <div class="field" id="sFundWhereBox" hidden><label for="sFundWhere">Where the money waits</label><select id="sFundWhere"></select></div>
+    <div class="field" id="sFundOpeningBox" hidden><label for="sFundOpening">Already saved</label><input id="sFundOpening" type="text" inputmode="decimal" placeholder="0.00"></div>
     <div class="field wide"><label for="sNotes">Notes</label><textarea id="sNotes" rows="2" maxlength="1000" placeholder="e.g. account number ending 1234, call to change the date"></textarea></div>
     <div class="field"><label for="sActive"><input id="sActive" type="checkbox" checked> Active</label></div>
     <div class="field"><button class="btn primary" id="sSave" type="submit">Add</button></div>

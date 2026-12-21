@@ -32,6 +32,7 @@ from hbudget.core.models import (
     Direction,
     ExpectedItem,
     FlowGroup,
+    Fund,
     Goal,
     Horizon,
     IncomeAlert,
@@ -324,11 +325,11 @@ def _schedule(raw: str) -> Schedule:
 _TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     'series': (('id',), ('id', 'name', 'kind', 'amount', 'schedule_json', 'funded_by', 'status', 'card', 'debt', 'grp',
                          'month_amounts_json', 'cycle_amounts_json', 'active', 'notes', 'position',
-                         'generated_through', 'labels_json', 'no_schedule', 'parts_json')),
+                         'generated_through', 'labels_json', 'no_schedule', 'parts_json', 'fund_json')),
     'ledger_rows': (('id',), ('id', 'series_id', 'name', 'kind', 'amount', 'due_date', 'nominal_date', 'order_date',
                               'seq', 'state', 'status_override', 'amount_was', 'overridden', 'card', 'paid',
                               'paid_txn_ids_json', 'paid_at_change', 'cleared_txn_id', 'cleared_on', 'note',
-                              'labels_json', 'charge_json')),
+                              'labels_json', 'charge_json', 'hold', 'hold_by')),
     'payee_rules': (('id',), ('id', 'position', 'name', 'kind', 'contains_json', 'regex', 'direction', 'min_amount',
                               'max_amount', 'targets_json', 'card', 'note')),
     'accounts': (('id',), ('id', 'position', 'name', 'kind', 'balance', 'apr_bp', 'payment', 'minimum', 'credit_limit',
@@ -348,7 +349,8 @@ def _series_rec(s: Series, pos: int) -> dict[str, Any]:
             'month_amounts_json': _j([list(x) for x in s.month_amounts]),
             'cycle_amounts_json': _j(list(s.cycle_amounts)), 'active': int(s.active), 'notes': s.notes,
             'position': pos, 'generated_through': _iso(s.generated_through), 'labels_json': _j(list(s.labels)),
-            'no_schedule': int(s.no_schedule), 'parts_json': _j([[p.name, p.amount] for p in s.parts])}
+            'no_schedule': int(s.no_schedule), 'parts_json': _j([[p.name, p.amount] for p in s.parts]),
+            'fund_json': None if s.fund is None else _j(fund_doc(s.fund))}
 
 
 def _row_rec(r: LedgerRow) -> dict[str, Any]:
@@ -362,7 +364,8 @@ def _row_rec(r: LedgerRow) -> dict[str, Any]:
             'labels_json': _j(list(r.labels)),
             'charge_json': _j({'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
                                **({'auto': True} if r.charge.auto else {})}) if r.charge
-            else None}
+            else None,
+            'hold': int(r.hold), 'hold_by': _iso(r.hold_by)}
 
 
 def _charge(r: Any) -> Charge | None:
@@ -377,6 +380,14 @@ def _charge(r: Any) -> Charge | None:
     return Charge(str(d['from']), str(d.get('by') or ''), int(d.get('took') or 0), bool(d.get('auto')))
 
 
+def _hold(r: Any) -> dict[str, Any]:
+    """A row's hold fields (D-127); rows kept from before migration 0031 are no hold."""
+    try:
+        return {'hold': bool(r['hold']), 'hold_by': _d(r['hold_by'])}
+    except (KeyError, IndexError):
+        return {}
+
+
 row_rec = _row_rec      # a row as plain values (the reconciliation keeps them to undo it)
 
 
@@ -389,7 +400,7 @@ def row_from(r: Any) -> LedgerRow:     # a sqlite3.Row or a row_rec dict
         overridden=bool(r['overridden']), card=r['card'], paid=r['paid'],
         paid_txn_ids=tuple(str(x) for x in _loads(r['paid_txn_ids_json'])), paid_at_change=r['paid_at_change'],
         cleared_txn_id=r['cleared_txn_id'], cleared_on=_d(r['cleared_on']), note=r['note'],
-        labels=tuple(str(x) for x in _loads(r['labels_json'])), charge=_charge(r))
+        labels=tuple(str(x) for x in _loads(r['labels_json'])), charge=_charge(r), **_hold(r))
 
 
 def _rule_rec(r: PayeeRule, pos: int) -> dict[str, Any]:
@@ -545,6 +556,17 @@ def _loads(raw: str) -> list[Any]:
     return v if isinstance(v, list) else []
 
 
+def fund_doc(f: Fund) -> dict[str, Any]:
+    """A sinking fund as stored (D-125); cents and ISO dates."""
+    return {'started': f.started.isoformat(), 'opening': f.opening, 'account': f.account,
+            'released': [[d.isoformat(), a] for d, a in f.released]}
+
+
+def fund_from(d: Mapping[str, Any]) -> Fund:
+    return Fund(started=date.fromisoformat(d['started']), opening=int(d.get('opening', 0)), account=d.get('account'),
+                released=tuple((date.fromisoformat(x), int(a)) for x, a in d.get('released', ())))
+
+
 def series_from(r: Any) -> Series:     # a sqlite3.Row or a series record dict
     return Series(
         id=r['id'], name=r['name'], kind=Kind(r['kind']), amount=r['amount'], schedule=_schedule(r['schedule_json']),
@@ -553,7 +575,8 @@ def series_from(r: Any) -> Series:     # a sqlite3.Row or a series record dict
         cycle_amounts=tuple(int(x) for x in _loads(r['cycle_amounts_json'])), active=bool(r['active']),
         notes=r['notes'], generated_through=_d(r['generated_through']),
         labels=tuple(str(x) for x in _loads(r['labels_json'])), no_schedule=bool(r['no_schedule']),
-        parts=tuple(Part(str(n), int(a)) for n, a in _loads(r['parts_json'])))
+        parts=tuple(Part(str(n), int(a)) for n, a in _loads(r['parts_json'])),
+        fund=None if r['fund_json'] is None else fund_from(json.loads(r['fund_json'])))
 
 
 def rule_from(r: Any) -> PayeeRule:
@@ -606,7 +629,23 @@ def load_budget(conn: sqlite3.Connection, hid: int) -> Budget:
         horizon=Horizon(mode=h['horizon_mode'], months=h['horizon_months'], end=_d(h['horizon_end'])),
         series=series, rows=ledger, rules=rules, accounts=accounts, expected=expected,
         settings=_settings(h['settings_json'], h['currency']), card_categories=categories, flow_groups=groups,
-        last_reconciled_through=_d(h['last_reconciled_through']))
+        last_reconciled_through=_d(h['last_reconciled_through']),
+        txn_amounts=_fund_txn_amounts(conn, hid, series, ledger))
+
+
+def _fund_txn_amounts(conn: sqlite3.Connection, hid: int, series: Sequence[Series],
+                      ledger: Sequence[LedgerRow]) -> dict[str, int]:
+    """The bank amounts of the postings that paid rows of items with a sinking fund (D-125)."""
+    funded = {s.id for s in series if s.fund is not None}
+    ids = sorted({t for r in ledger if r.series_id in funded
+                  for t in (r.cleared_txn_id, *r.paid_txn_ids) if t})
+    out: dict[str, int] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        marks = ','.join('?' * len(part))           # placeholders only: the ids are bound, never in the text
+        q = 'SELECT id, amount FROM bank_txns WHERE household_id = ? AND id IN (%s)' % marks  # noqa: S608
+        out.update({r['id']: r['amount'] for r in conn.execute(q, (hid, *part))})
+    return out
 
 
 def set_expected_status(conn: sqlite3.Connection, hid: int, item_id: str, status: Literal['open', 'done'], *,

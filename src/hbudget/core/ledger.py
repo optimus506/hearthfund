@@ -12,10 +12,10 @@ from .money import Cents
 from .recurrence import Occurrence, amount_for, occurrences
 
 __all__ = [
-    'RowChange', 'add_row', 'adopt_rows', 'change_amount', 'clear_row', 'generate', 'horizon_end', 'mark_done',
-    'mark_status', 'move_row', 'order_key', 'ordered', 'parse_months', 'reduce_row', 'regenerate_series', 'remove_row',
-    'reopen_row',
-    'set_month_amounts', 'undo_change',
+    'RowChange', 'add_row', 'adopt_rows', 'change_amount', 'clear_row', 'generate', 'horizon_end', 'make_hold',
+    'mark_done', 'mark_status', 'move_row', 'order_key', 'ordered', 'parse_months', 'reduce_row', 'regenerate_series',
+    'remove_row',
+    'reopen_row', 'set_hold_by', 'set_month_amounts', 'undo_change', 'unhold',
 ]
 
 FUNDING_LOOKAHEAD_DAYS = 35
@@ -367,12 +367,19 @@ def _place_after(budget: Budget, after: LedgerRow, moving_id: str | None) -> tup
 
 
 def add_row(budget: Budget, row_id: str, name: str, kind: Kind, amount: Cents, due: date, *,
-            card: str | None = None, order_after: str | None = None) -> Budget:
-    """A one-off row (no series). `amount` is a magnitude. Placed after `order_after`, else at its due date."""
+            card: str | None = None, order_after: str | None = None, hold: bool = False,
+            hold_by: date | None = None) -> Budget:
+    """A one-off row (no series). `amount` is a magnitude. Placed after `order_after`, else at its due date.
+    A hold (D-127) is money out with no date: `due` is the day it is put on hold, `hold_by` its optional latest
+    date; the forecast counts it first whatever its date."""
     if any(r.id == row_id for r in budget.rows):
         raise ValueError('row id %r already exists' % row_id)
     if amount < 0:
         raise ValueError('amount must be >= 0')
+    if hold:
+        _check_hold(kind, amount, card, due, hold_by)
+    elif hold_by is not None:
+        raise ValueError('only a hold has a latest date')
     if order_after is not None:
         after = _find(budget, order_after)
         if after.order_date < due:
@@ -384,8 +391,46 @@ def add_row(budget: Budget, row_id: str, name: str, kind: Kind, amount: Cents, d
         same = [r.seq for r in budget.rows if r.order_date == due]
         seq = min([*same, 0]) - 1 if kind is Kind.INCOME else max([*same, -1]) + 1
     row = LedgerRow(id=row_id, series_id=None, name=name, kind=kind, amount=_sign(kind, amount), due_date=due,
-                    order_date=order_date, seq=seq, card=card)
+                    order_date=order_date, seq=seq, card=card, hold=hold, hold_by=hold_by)
     return replace(budget, rows=(*budget.rows, row))
+
+
+def _check_hold(kind: Kind, amount: Cents, card: str | None, on: date, hold_by: date | None) -> None:
+    if kind is Kind.INCOME:
+        raise ValueError('a hold is money out: money in cannot be held')
+    if amount <= 0:
+        raise ValueError('a hold needs an amount above 0')
+    if card is not None:
+        raise ValueError('a hold is in checking; use Charge to card to move what is spent on a card')
+    if hold_by is not None and hold_by < on:
+        raise ValueError('the latest date cannot be before the day it is put on hold')
+
+
+def set_hold_by(budget: Budget, row_id: str, hold_by: date | None) -> Budget:
+    """Change or clear an open hold's latest date (D-127)."""
+    r = _open(budget, row_id, 'change')
+    if not r.hold:
+        raise ValueError('%s is not a hold' % r.name)
+    if hold_by is not None and hold_by < r.due_date:
+        raise ValueError('the latest date cannot be before the day it was put on hold')
+    return _put(budget, replace(r, hold_by=hold_by))
+
+
+def unhold(budget: Budget, row_id: str, due: date) -> Budget:
+    """Pay it now (D-127): an open hold becomes an ordinary one-off row due on `due`, listed at the end of that
+    day, so it is scheduled and paid like any bill."""
+    r = _open(budget, row_id, 'change')
+    if not r.hold:
+        raise ValueError('%s is not a hold' % r.name)
+    seq = max([*(x.seq for x in budget.rows if x.order_date == due and x.id != r.id), -1]) + 1
+    return _put(budget, replace(r, hold=False, hold_by=None, due_date=due, order_date=due, seq=seq))
+
+
+def make_hold(budget: Budget, row_id: str, name: str, amount: Cents, on: date, *, hold_by: date | None = None,
+              note: str = '') -> Budget:
+    """A new hold put on `on` (D-127): e.g. what was left of an allowance when its month ended."""
+    b = add_row(budget, row_id, name, Kind.SPENDING, amount, on, hold=True, hold_by=hold_by)
+    return _put(b, replace(_find(b, row_id), note=note)) if note else b
 
 
 def move_row(budget: Budget, row_id: str, after_row_id: str) -> Budget:
@@ -394,6 +439,8 @@ def move_row(budget: Budget, row_id: str, after_row_id: str) -> Budget:
     after = _find(budget, after_row_id)
     if row_id == after_row_id:
         raise ValueError('a row cannot follow itself')
+    if r.hold:
+        raise ValueError('a hold has no date: it always counts first')
     if after.order_date < r.due_date:
         raise ValueError('a row cannot be listed before its due date')
     budget, seq = _place_after(budget, after, row_id)

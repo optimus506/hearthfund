@@ -103,7 +103,7 @@ def recap(history: Sequence[BankTxn], card_txns: Sequence[CardTxn], budget: Budg
     bills = [r for r in budget.rows if r.kind is Kind.BILL]
     paid = sorted(((r.name, r.due_date, r.paid or r.amount) for r in bills if r.state is RowState.CLEARED
                    and r.cleared_on is not None and first <= r.cleared_on < end), key=lambda x: (x[1], x[0]))
-    still_open = sorted(((r.name, r.due_date, r.amount) for r in bills if r.state is RowState.OPEN
+    still_open = sorted(((r.name, r.due_date, r.amount) for r in bills if r.state is RowState.OPEN and not r.hold
                          and first <= r.due_date <= last_day and r.due_date < today), key=lambda x: (x[1], x[0]))
     found = detect(history, card_txns, budget, today=last_day)
     new = tuple(i for i in found.items if first <= i.first < end)

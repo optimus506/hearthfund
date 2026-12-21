@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
@@ -11,11 +12,46 @@ from typing import Literal
 from .money import Cents
 
 __all__ = [
-    'Account', 'AccountKind', 'AlertSettings', 'BankTxn', 'Budget', 'Cadence', 'CapRule', 'CardCategory', 'CardTxn',
-    'Cents', 'Charge', 'Direction', 'ExpectedItem', 'FlowGroup', 'Goal', 'Horizon', 'IncomeAlert', 'Kind', 'LedgerRow',
-    'Milestone', 'Part', 'PayeeRule', 'PayoffSettings',
-    'ReconcileSettings', 'RowState', 'RuleKind', 'Schedule', 'Series', 'Settings', 'Severity', 'Status', 'Weekend',
-    'WhatIf', 'needs_scheduling', 'row_key', 'row_status', 'slug',
+    'Account',
+    'AccountKind',
+    'AlertSettings',
+    'BankTxn',
+    'Budget',
+    'Cadence',
+    'CapRule',
+    'CardCategory',
+    'CardTxn',
+    'Cents',
+    'Charge',
+    'Direction',
+    'ExpectedItem',
+    'FlowGroup',
+    'Fund',
+    'Goal',
+    'Horizon',
+    'IncomeAlert',
+    'Kind',
+    'LedgerRow',
+    'Milestone',
+    'Part',
+    'PayeeRule',
+    'PayoffSettings',
+    'ReconcileSettings',
+    'RowState',
+    'RuleKind',
+    'Schedule',
+    'Series',
+    'Settings',
+    'Severity',
+    'Status',
+    'Weekend',
+    'WhatIf',
+    'hold_late',
+    'is_late',
+    'needs_scheduling',
+    'row_key',
+    'row_status',
+    'slug',
 ]
 
 
@@ -108,6 +144,16 @@ class Part:
 
 
 @dataclass(frozen=True, slots=True)
+class Fund:
+    """A sinking fund on a yearly (or every-N-months) item (D-125): money set aside each month, spread evenly up to
+    the due date, so that month does not take the whole cost."""
+    started: date                    # saving began on this day; set-asides fall on the 1st of each later month
+    opening: Cents = 0               # already put aside on that day
+    account: str | None = None       # None: it waits in checking, set aside; else the account it is moved to
+    released: tuple[tuple[date, Cents], ...] = ()   # leftovers given back to spending
+
+
+@dataclass(frozen=True, slots=True)
 class Series:
     id: str
     name: str
@@ -127,6 +173,7 @@ class Series:
     labels: tuple[str, ...] = ()     # short free-text chips its rows show (D-104)
     no_schedule: bool = False        # nothing to schedule (e.g. an allowance): no "not scheduled" alert
     parts: tuple[Part, ...] = ()     # an optional breakdown of `amount`, which stays the budget (D-118)
+    fund: Fund | None = None         # a sinking fund that saves for it monthly (D-125)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +212,10 @@ class LedgerRow:
     note: str = ''
     labels: tuple[str, ...] = ()     # this row's own chips, shown after its item's
     charge: Charge | None = None     # a card-bucket item: charged to `card` from another row (D-119)
+    # a hold (D-127): money out with no date that counts first in the forecast until spent, released or past
+    # `hold_by`; due_date is the day it was put on hold
+    hold: bool = False
+    hold_by: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,6 +426,9 @@ class Budget:
     card_categories: tuple[CardCategory, ...] = ()
     flow_groups: tuple[FlowGroup, ...] = ()
     last_reconciled_through: date | None = None
+    # bank amounts (by transaction id) of the postings that paid the rows of items with a sinking fund: read with
+    # the budget so a fund knows what each cycle really cost (D-125). Never saved; empty when not loaded.
+    txn_amounts: Mapping[str, Cents] = field(default_factory=dict)
 
     def series_by_id(self) -> dict[str, Series]:
         return {s.id: s for s in self.series}
@@ -384,6 +438,18 @@ def needs_scheduling(row: LedgerRow, series_by_id: dict[str, Series]) -> bool:
     """False for the rows of a recurring item marked "nothing to schedule" (D-104)."""
     series = series_by_id.get(row.series_id) if row.series_id else None
     return not (series and series.no_schedule)
+
+
+def hold_late(row: LedgerRow, today: date) -> bool:
+    """An open hold whose latest date has passed: it shows late and asks to be released or paid (D-127)."""
+    return row.hold and row.state is RowState.OPEN and row.hold_by is not None and row.hold_by < today
+
+
+def is_late(row: LedgerRow, today: date) -> bool:
+    """An open row past its date. A hold is late only once its latest date has passed (D-127)."""
+    if row.state is not RowState.OPEN:
+        return False
+    return hold_late(row, today) if row.hold else row.due_date < today
 
 
 def row_status(row: LedgerRow, series_by_id: dict[str, Series]) -> Status:
