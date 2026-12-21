@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-21
+
 ### Added
 - **Sinking funds.** A yearly cost (Christmas, a registration, an annual premium) or one every few months can save
   for itself: turn on **Save for this monthly** in the item's Edit in Bill setup. An even share is set aside on the
