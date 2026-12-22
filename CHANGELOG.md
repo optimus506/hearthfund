@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.7.3 - 2026-12-22
+
 ### Changed
 - **Bills: a pay period is easier to add up.** On a phone, expected items, set-asides and the lines for holds and card
   purchases have their amounts on the right, in line with the bills. What to move to each card is one note
