@@ -100,7 +100,7 @@ function holdForm() {
 // one card's bucket (D-119): money already on the card that still has to move from checking to it
 function bucketBox(b, opts) {
   const o = opts || {};
-  const line = (x, auto) => el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+  const line = (x, auto) => el('div', { class: 'bill line', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
     el('div', { class: 'what' }, el('span', { class: 'name', text: x.name }),
       el('span', { class: 'meta', text: x.source === 'card' ? 'Bought on the card ' + fmtD(x.on) + ' (the bank showed it)'
         : auto ? 'Autopay on the card · due ' + fmtD(x.due) : 'Charged ' + fmtD(x.on) + (x.by ? ' by ' + x.by : '') })),
@@ -109,7 +109,7 @@ function bucketBox(b, opts) {
         onclick: (ev) => rowAction({ id: x.id }, 'uncharge', {}, ev.currentTarget) }) : null));
   const split = [b.auto_total ? 'Automatic ' + money(b.auto_total) : '', b.hand_total ? 'Charged by hand ' + money(b.hand_total) : ''].filter(Boolean).join(' · ');
   // money moved to the card before anything was charged (D-120): the next charges use it up
-  const credit = b.credit ? el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+  const credit = b.credit ? el('div', { class: 'bill line', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
     el('div', { class: 'what' }, el('span', { class: 'name', text: 'Already moved to ' + b.card_name }),
       el('span', { class: 'meta', text: 'Credit from a card payment: the next charges to this card use it up instead of counting against checking' })),
     el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(b.credit) }),
@@ -288,7 +288,7 @@ function extraLine(x, d) {
     : expected ? 'Expected ' + fmtD(x.date) + ' · not in the bank yet'
     : fmtD(x.date) + ' · sinking fund' + (move && move.account ? ', saved in ' + move.account_name
       : x.label.startsWith('Set aside: ') ? ', stays in checking but not to be spent' : x.amount < 0 ? ', pays toward its bill' : '');
-  return el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+  return el('div', { class: 'bill line', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
     el('div', { class: 'what' }, el('span', { class: 'name', text: x.label }), el('span', { class: 'meta', text: meta })),
     el('div', { class: 'right' }, el('span', { class: 'amt num', text: x.amount < 0 ? money(-x.amount, true) : money(x.amount) })));
 }
@@ -320,17 +320,9 @@ function renderList() {
       el('span', { class: 'who' }, g.pay ? g.pay.name + ' · ' + fmtD(g.pay.due) + ' · ' : 'From the checkbook now',
         g.pay ? el('span', { class: 'num', text: money(-g.pay.amount, true) }) : null),
       el('span', { class: 'bal num small' },
-        el('span', { class: 'start', title: g.pay ? 'The balance with this pay in' : 'The balance now', text: money(sx.start) }),
-        sx.low < sx.end ? el('span', { class: tone(sx.low) || 'muted', text: ' · low ' + money(sx.low) }) : null)));
-    // card-funded rows in this stretch, per card: what to move from checking to the card (#31)
-    const toCard = new Map();
-    for (const r of g.rows) if (r.card && r.state === 'open' && r.amount > 0) toCard.set(r.card, [...(toCard.get(r.card) || []), r]);
-    for (const [c, rs] of toCard) {
-      card.append(el('div', { class: 'bill', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
-        el('div', { class: 'what' }, el('span', { class: 'name', text: 'Move to ' + ((d.cards || {})[c] || c) }),
-          el('span', { class: 'meta', text: 'Not extra: covers ' + rs.map((r) => r.name).join(', ') + ', listed below' })),
-        el('div', { class: 'right' }, el('span', { class: 'amt num muted', text: money(rs.reduce((a, r) => a + r.amount, 0)) }))));
-    }
+        el('span', { class: 'start', title: g.pay ? 'The balance with this pay in' : 'The balance now', text: 'Balance ' + money(sx.start) }),
+        // only a dip the two balances do not show, or one under the cushion (D-130)
+        sx.low < sx.end && (sx.low < sx.start || sx.low < d.cushion) ? el('span', { class: tone(sx.low) || 'muted', text: ' · low ' + money(sx.low) }) : null)));
     // counted here but not one of the rows: listed too, so start, plus and minus the lines, is the ending balance (D-129)
     for (const x of sx.extras) card.append(extraLine(x, d));
     if (!g.rows.length && !sx.extras.length) card.append(el('div', { class: 'bill' }, el('i', { class: 'stripe' }), el('span', { class: 'meta muted', text: 'No bills in this stretch.' })));
@@ -361,6 +353,15 @@ function renderList() {
     }
     card.append(el('div', { class: 'gfoot' }, el('span', { text: 'Ending balance' }),
       el('b', { class: 'num ' + tone(sx.end), title: 'What is left just before the next pay comes in', text: money(sx.end) })));
+    // card-funded rows in this stretch, per card: what to move from checking to the card (#31). Not part of the math,
+    // so one note after the ending balance, with its amounts in the text and not in the amounts column (D-130)
+    const toCard = new Map();
+    for (const r of g.rows) if (r.card && r.state === 'open' && r.amount > 0) toCard.set(r.card, [...(toCard.get(r.card) || []), r]);
+    if (toCard.size) {
+      card.append(el('div', { class: 'cardmoves small muted' }, el('span', { text: 'To move to cards (already counted in the bills above)' }),
+        el('ul', {}, ...[...toCard].map(([c, rs]) => el('li', {}, el('b', { class: 'num', text: money(rs.reduce((a, r) => a + r.amount, 0)) }),
+          ' to ' + ((d.cards || {})[c] || c) + ', for ' + [...new Set(rs.map((r) => r.name))].join(', '))))));
+    }
     box.append(card);
   }
   $('more').hidden = hidden === 0;

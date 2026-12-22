@@ -154,10 +154,11 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.goto(h + '/bills')
         page.wait_for_selector('#groups .bill .name')
         assert 'Mortgage' in page.inner_text('#groups')
-        # each payday group starts with the balance once the pay is in and closes with the ending balance (D-129)
+        # each payday group starts with the balance once the pay is in and closes with the ending balance (D-129);
+        # only the note on moves to cards may follow it (D-130)
         heads = page.locator('#groups .ghead .bal').all_inner_texts()
-        assert heads and all('$' in t and 'Ends at' not in t for t in heads)
-        feet = page.locator('#groups .group > .gfoot:last-child').all_inner_texts()
+        assert heads and all(t.startswith('Balance $') and 'Ends at' not in t for t in heads)
+        feet = page.locator('#groups .group > .gfoot:is(:last-child, :has(+ .cardmoves:last-child))').all_inner_texts()
         assert len(feet) == len(heads) and all('Ending balance' in t and '$' in t for t in feet)
         # a hold (D-127): put on Bills, listed in its own group at the top, then released
         page.click('.holdadd summary')
@@ -386,6 +387,13 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.locator('#groups .editrow button:has-text("Charge it")').click()
         page.wait_for_selector('#groups .group.bucket >> text=Charged by hand $1.25')
         page.wait_for_selector('#groups .bill .meta >> text=$1.25 charged to')
+        # on a phone the bucket's amount and Undo stay on the right of the name, not under it
+        page.set_viewport_size({'width': 360, 'height': 780})
+        beside = page.evaluate('''() => { const row = document.querySelector('#groups .group.bucket .bill');
+            const [what, right] = ['.what', '.right'].map((s) => row.querySelector(s).getBoundingClientRect());
+            return right.left >= what.right && right.top < what.bottom; }''')
+        assert beside
+        page.set_viewport_size({'width': 1200, 'height': 900})
         page.locator('#groups .group.bucket button:has-text("Undo")').first.click()
         page.wait_for_selector('#groups .group.bucket', state='detached')
         page.wait_for_selector('#groups .editrow', state='detached')
@@ -569,6 +577,25 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
             phone.wait_for_load_state('networkidle')
             wide = phone.evaluate('document.documentElement.scrollWidth - window.innerWidth')
             assert wide <= 1, (tab, wide)
+        # Bills on a phone (D-130): the amount of a line that is not a bill ends at the same edge as the bills' amounts;
+        # the moves to cards are one note after the ending balance, outside the amounts column
+        phone.goto(h + '/bills')
+        phone.wait_for_selector('#groups .bill.line')
+        edges = phone.evaluate('''() => [...document.querySelectorAll('#groups .bill:is(.line, .compact) .right')]
+            .map((x) => Math.round(x.getBoundingClientRect().right))''')
+        assert len(set(edges)) == 1, edges
+        assert phone.locator('#groups .gfoot + .cardmoves li').count() > 0
+        assert phone.locator('#groups .bill .name:text-matches("^Move to ")').count() == 0
+        # "low" only for a dip the opening and ending balances do not show, or one under the cushion
+        # (a low under the cushion is coloured)
+        pointless = phone.evaluate('''() => {
+            const cents = (t) => Math.round(parseFloat(t.replace(/[^0-9.-]/g, '')) * 100);
+            return [...document.querySelectorAll('#groups .ghead .bal')].filter((b) => {
+                if (b.children.length < 2) return false;
+                const low = b.children[1];
+                return !low.matches('.warn, .bad') && cents(low.textContent) >= cents(b.children[0].textContent);
+            }).map((b) => b.textContent); }''')
+        assert pointless == []
 
         # two-factor sign-in (D-095): set up from the key the page shows, then sign in with password and code
         from hbudget.core import totp

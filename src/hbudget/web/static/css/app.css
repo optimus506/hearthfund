@@ -99,6 +99,8 @@ nav.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var
 .ghead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 9px 14px; background: var(--accent-soft); }
 .ghead .who { font-weight: 600; }
 .gfoot { display: flex; justify-content: flex-end; gap: 10px; padding: 9px 14px; background: var(--accent-soft); border-top: 1px solid var(--line); }
+.cardmoves { padding: 8px 14px; border-top: 1px solid var(--line); }
+.cardmoves ul { margin: 2px 0 0; padding-left: 18px; }
 .gfoot .warn { color: var(--warn); } .gfoot .bad { color: var(--bad); }
 .ghead .bal .warn { color: var(--warn); font-weight: 600; } .ghead .bal .bad { color: var(--bad); font-weight: 600; }
 .bill { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 0 12px; align-items: center;
@@ -151,8 +153,8 @@ nav.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var
 @media (max-width: 520px) {
   .bill.compact { grid-template-columns: 6px minmax(0, 1fr) auto; }
   .bill.compact .right { grid-column: 3; padding-top: 0; grid-auto-flow: row; justify-items: end; gap: 4px; }
-  .bill.fold { grid-template-columns: 6px minmax(0, 1fr) auto; }
-  .bill.fold .right { grid-column: 3; padding-top: 0; justify-items: end; grid-auto-flow: row; gap: 4px; }
+  .bill.fold, .bill.line { grid-template-columns: 6px minmax(0, 1fr) auto; }
+  .bill.fold .right, .bill.line .right { grid-column: 3; padding-top: 0; justify-items: end; grid-auto-flow: row; gap: 4px; }
   .bill.more > .acts { grid-column: 2; justify-content: flex-start; }
   .bill.more .seg { display: flex; width: 100%; } .bill.more .seg button { flex: 1 1 0; }
 }
