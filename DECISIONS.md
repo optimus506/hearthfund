@@ -1634,3 +1634,11 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   shows whenever something is counted in it.
 - **Why:** the owner wants to check the math by eye, and bucket and hold money left the balance without a line.
 - **Alternatives:** both balances in the header (1.7.0): the end came before what led to it.
+
+## D-130 Card moves are a note under the ending balance, and "low" shows only when it adds something (2026-12-22)
+- **Decision:** The "Move to <card>" lines of D-129 become one note per pay period, after the ending balance, with the
+  amounts in its text. The header's "low" shows when the balance dips below both the opening and the ending balance,
+  or when the low is under the cushion and below the ending balance.
+- **Why:** the moves sum rows already listed, so in the amounts column they read as extra money out. A low equal to
+  the opening balance repeats the figure next to it.
+- **Alternatives:** keeping the lines first with a muted amount (1.7.2): still confusing.

@@ -9,6 +9,15 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Changed
+- **Bills: a pay period is easier to add up.** On a phone, expected items, set-asides and the lines for holds and card
+  purchases have their amounts on the right, in line with the bills. What to move to each card is one note
+  under the ending balance instead of lines among the bills, because those amounts are already counted. The "low"
+  figure at the top shows only when the balance dips below both the opening and the ending balance, or is under
+  your cushion (D-130).
+- **Bills:** the figure at the top of a pay period is labelled "Balance", and on a phone the purchases in a card's
+  "To move" box have their amounts and Undo on the right too.
+
 ## 1.7.2 - 2026-12-21
 
 ### Changed
