@@ -374,9 +374,11 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.locator('#groups .bill.compact:not(.removed) .pill.plain').first.click()
         page.wait_for_selector('#groups .editrow')
         assert page.locator('#groups .bill.more').count() == 0
-        help_box = page.locator('#groups .editrow .edithelp').bounding_box()
-        note_box = page.locator('#groups .editrow input[id^="note-"]').bounding_box()
-        assert help_box and note_box and help_box['width'] > 400
+        # both boxes in one call: opening the editor focuses its amount, and that scroll must not fall between them
+        help_box, note_box = page.evaluate('''() => ['.edithelp', 'input[id^="note-"]'].map((s) => {
+            const b = document.querySelector('#groups .editrow ' + s).getBoundingClientRect();
+            return {y: b.y, width: b.width, height: b.height}; })''')
+        assert help_box['width'] > 400
         assert help_box['y'] + help_box['height'] <= note_box['y']
         # Charged to credit card (D-119): part of the line goes into the card's bucket above the list, the rest
         # stays on the line; Undo in the bucket puts it back
