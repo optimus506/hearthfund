@@ -152,11 +152,15 @@ def test_bill_setup_windows(tmp_path: Path) -> None:
             page.fill('#seaRules', 'nonsense')
             page.click('#seaSave')
             assert page.is_visible('#seaRulesErr')
+            # a slow server: the window is closed while the list still loads, and the focus survives the redraw
+            page.route('**/api/h/1/series', lambda r: (time.sleep(0.4), r.continue_()))
             page.fill('#seaRules', '5-9=120')
             page.click('#seaSave')
             page.wait_for_selector('#seaMsg:has-text("Seasonal amounts saved.")')
             page.keyboard.press('Escape')                              # saved: nothing to ask
             page.wait_for_selector('#seasonal:not([open])', state='attached')
+            page.wait_for_selector('#seriesList tr:has-text("Water") >> text=(seasonal)')
+            page.unroute('**/api/h/1/series')
             until(page, FOCUSED + ' === "Seasonal amounts for Water"')
             page.click('#seriesList tr:has-text("Phone") >> text=Suggest')
             page.wait_for_selector('#suggest[open] >> text=No payments found')

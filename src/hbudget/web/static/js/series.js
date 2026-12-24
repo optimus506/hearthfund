@@ -19,6 +19,13 @@ function describe(s) {
 }
 
 function render() {
+  // a button here that has the focus is drawn again: the focus goes to the new one
+  const on = document.activeElement, row = on && on.dataset.act && on.closest('#seriesList tr');
+  draw();
+  if (row) focusItem(row.dataset.id, on.dataset.act);
+}
+
+function draw() {
   const box = $('seriesList');
   if (!series.length) { box.replaceChildren(el('div', { class: 'empty', text: 'Nothing yet. Add your paychecks first, then the bills.' })); return; }
   // three lists, so pay is never read as a bill (D-079)
