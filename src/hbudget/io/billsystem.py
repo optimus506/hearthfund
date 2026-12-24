@@ -435,7 +435,8 @@ def _account(a: Mapping[str, Any]) -> Account:
         deferred_interest=bool(a.get('deferred_interest', False)), is_mortgage=bool(a.get('is_mortgage', False)),
         include_in_payoff=bool(a.get('include_in_payoff', True)), notes=a.get('notes') or '',
         history=tuple(sorted((date.fromisoformat(str(d)), _cents(v)) for d, v in a.get('history') or ())),
-        moved_ahead=_cents(a.get('moved_ahead', 0)))
+        moved_ahead=_cents(a.get('moved_ahead', 0)), transfer_sent=_cents(a.get('transfer_sent', 0)),
+        transfer_sent_on=_d(a.get('transfer_sent_on')))
 
 
 def _rule(r: Mapping[str, Any]) -> PayeeRule:
@@ -772,6 +773,10 @@ def _account_doc(a: Account) -> dict[str, object]:
         out['is_mortgage'] = True
     if a.moved_ahead:
         out['moved_ahead'] = _m(a.moved_ahead)
+    if a.transfer_sent:
+        out['transfer_sent'] = _m(a.transfer_sent)
+        if a.transfer_sent_on:
+            out['transfer_sent_on'] = a.transfer_sent_on.isoformat()
     if not a.include_in_payoff:
         out['include_in_payoff'] = False
     if a.notes:

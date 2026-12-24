@@ -56,7 +56,6 @@ from hbudget.core.models import (
     Horizon,
     Kind,
     PayeeRule,
-    RowState,
     RuleKind,
     Schedule,
     Series,
@@ -119,6 +118,8 @@ UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Mar
               'series.edit': 'Changed', 'series.status': 'Status of', 'series.seasonal': 'Seasonal amounts for',
               'series.details': 'Changed', 'row.charge': 'Charged to a card:', 'row.uncharge': 'Took back the card '
               'charge on', 'card.credit.clear': 'Counted the card credit as a debt payment',
+              'card.sent': 'Marked the transfer to the card as sent',
+              'card.unsent': 'Took back the transfer to the card',
               'series.fund': 'Sinking fund for', 'series.fund.release': 'Gave back the leftover of',
               'row.hold_by': 'Latest date of', 'row.pay_now': 'Pay now:'}
 
@@ -418,8 +419,7 @@ def get_checkin(request: Request, m: Viewer) -> dict[str, Any]:
     by_id = b.series_by_id()
     end = m.today + timedelta(days=CHECKIN_DUE_DAYS)
     due = [views.row(r, by_id, None, today=m.today) for r in ledger.ordered(b.rows)
-           if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount > 0 and r.due_date <= end and not r.hold
-           and models.row_status(r, by_id) is Status.NONE and models.needs_scheduling(r, by_id)]
+           if r.amount > 0 and r.due_date <= end and models.to_schedule(r, by_id)]
     return {
         'week_start': views.iso(week),
         'done_this_week': any(a['at'][:10] >= week.isoformat() for a in checkins),
@@ -680,6 +680,40 @@ def card_credit_clear(card: str, m: Editor) -> dict[str, Any]:
         except ValueError as e:
             raise ApiError(404, 'not_found', str(e)) from None
     edit(m, 'card.credit.clear', fn, undo=True)
+    return {'ok': True}
+
+
+class SentBody(Body):
+    amount: Annotated[int, Field(gt=0, le=MAX_CENTS)]
+    expected_sent: Annotated[int, Field(ge=0)] | None = None      # what the page showed as already sent
+
+
+@router.post('/card-transfer/{card}/sent')
+def card_transfer_sent(card: str, body: SentBody, m: Contributor) -> dict[str, Any]:
+    """The transfer from checking to this card was sent and has not posted yet (D-134). A mark: the forecast does not
+    change until the payment is reconciled. Two people cannot mark the same transfer twice (expected_sent)."""
+    def fn(b: Budget) -> Budget:
+        now = next((a.transfer_sent for a in b.accounts if a.id == card), 0)
+        if body.expected_sent is not None and body.expected_sent != now:
+            raise ApiError(409, 'stale', 'A transfer to this card was marked or taken back since the page was loaded. '
+                                         'The page will reload.')
+        try:
+            return cardbucket.mark_sent(b, card, body.amount, on=m.today, today=m.today)
+        except ValueError as e:
+            raise ApiError(400, 'invalid', str(e)) from None
+    edit(m, 'card.sent', fn, undo=True)
+    return {'ok': True}
+
+
+@router.post('/card-transfer/{card}/unsent')
+def card_transfer_unsent(card: str, m: Contributor) -> dict[str, Any]:
+    """Take back "transfer sent": it was not sent, or it is not coming."""
+    def fn(b: Budget) -> Budget:
+        try:
+            return cardbucket.unmark_sent(b, card)
+        except ValueError as e:
+            raise ApiError(404, 'not_found', str(e)) from None
+    edit(m, 'card.unsent', fn, undo=True)
     return {'ok': True}
 
 
@@ -1387,6 +1421,9 @@ def account_edit(account_id: str, body: AccountBody, m: Editor) -> dict[str, Any
         # date unless the balance changed or a date was sent (D-105: the reminder goes by that date)
         keep = body.as_of is None and body.balance == old.balance
         new = payoff.record(old, replace(acct, as_of=old.as_of) if keep else acct)
+        if new.kind is AccountKind.CREDIT_CARD:         # the form does not show these (D-120, D-134): keep them
+            new = replace(new, moved_ahead=old.moved_ahead, transfer_sent=old.transfer_sent,
+                          transfer_sent_on=old.transfer_sent_on)
         return replace(b, accounts=tuple(new if a.id == account_id else a for a in b.accounts))
     edit(m, 'account.edit', fn, account_id)
     if typed_limit and typed_limit[0]:          # a limit typed by hand is the household's from now on (D-116)

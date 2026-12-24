@@ -334,7 +334,8 @@ _TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
                               'max_amount', 'targets_json', 'card', 'note')),
     'accounts': (('id',), ('id', 'position', 'name', 'kind', 'balance', 'apr_bp', 'payment', 'minimum', 'credit_limit',
                            'as_of', 'promo_ends', 'apr_after_bp', 'deferred_interest', 'is_mortgage',
-                           'include_in_payoff', 'notes', 'history_json', 'moved_ahead')),
+                           'include_in_payoff', 'notes', 'history_json', 'moved_ahead', 'transfer_sent',
+                           'transfer_sent_on')),
     'expected_items': (('id',), ('id', 'position', 'label', 'amount', 'direction', 'date', 'status')),
     'card_categories': (('name',), ('position', 'name', 'keywords_json', 'bank_categories_json', 'weekly_series_json',
                                     'has_own_rows', 'merchants_json')),
@@ -415,7 +416,8 @@ def _account_rec(a: Account, pos: int) -> dict[str, Any]:
             'as_of': _iso(a.as_of), 'promo_ends': _iso(a.promo_ends), 'apr_after_bp': a.apr_after_bp,
             'deferred_interest': int(a.deferred_interest),
             'is_mortgage': int(a.is_mortgage), 'include_in_payoff': int(a.include_in_payoff), 'notes': a.notes,
-            'history_json': _j([[d.isoformat(), v] for d, v in a.history]), 'moved_ahead': a.moved_ahead}
+            'history_json': _j([[d.isoformat(), v] for d, v in a.history]), 'moved_ahead': a.moved_ahead,
+            'transfer_sent': a.transfer_sent, 'transfer_sent_on': _iso(a.transfer_sent_on)}
 
 
 def _expected_rec(e: ExpectedItem, pos: int) -> dict[str, Any]:
@@ -593,7 +595,7 @@ def account_from(r: Any) -> Account:
         promo_ends=_d(r['promo_ends']), apr_after_bp=r['apr_after_bp'], deferred_interest=bool(r['deferred_interest']),
         is_mortgage=bool(r['is_mortgage']), include_in_payoff=bool(r['include_in_payoff']), notes=r['notes'],
         history=tuple((date.fromisoformat(d), int(v)) for d, v in _loads(r['history_json'])),
-        moved_ahead=r['moved_ahead'])
+        moved_ahead=r['moved_ahead'], transfer_sent=r['transfer_sent'], transfer_sent_on=_d(r['transfer_sent_on']))
 
 
 def expected_from(r: Any) -> ExpectedItem:
@@ -1320,7 +1322,9 @@ def trashed_from(p: Mapping[str, Any]) -> Trashed:
                    funded=tuple(p.get('funded') or ()),
                    expected=expected_from(p['expected']) if p.get('expected') else None,
                    rule=rule_from(p['rule']) if p.get('rule') else None,
-                   account=account_from(p['account']) if p.get('account') else None)
+                   # deleted before 1.8.0: no such columns yet (D-134)
+                   account=account_from({'transfer_sent': 0, 'transfer_sent_on': None, **p['account']})
+                   if p.get('account') else None)
 
 
 def add_trash(conn: sqlite3.Connection, hid: int, item: Trashed, *, deleted_on: date, by_user: str | None,

@@ -158,11 +158,14 @@ MAX_DAYS = 2000   # longer than any horizon the app makes (a rolling horizon is 
 
 def _bill(r: dict[str, Any]) -> dict[str, Any]:
     """A ledger row. `amount` is positive and `direction` says which way the money goes (the ledger itself stores
-    money in as negative). The id keeps the scheduled date; `due` is the date after any weekend move."""
+    money in as negative). The id keeps the scheduled date; `due` is the date after any weekend move. `card_charge` is
+    set on money already charged to a card, which waits for a transfer and is not a bill to pay (D-132)."""
+    ch = r['charge']
     return {'id': r['id'], 'name': r['name'], 'kind': r['kind'], 'amount': abs(r['amount']),
             'direction': 'in' if r['amount'] < 0 else 'out', 'due': r['due'], 'status': r['status'],
             'late': r['late'], 'card': r['card'], 'balance_after': r['balance'], 'note': r['note'],
-            'labels': r['labels'], 'needs_scheduling': not r['no_schedule']}
+            'labels': r['labels'], 'needs_scheduling': r['to_schedule'],
+            'card_charge': {'charged_on': r['order'], 'bill_due': ch['bill_due'], 'from': ch['from']} if ch else None}
 
 
 def op_me(c: Caller) -> dict[str, Any]:
@@ -298,6 +301,27 @@ def op_clear_card_credit(c: Caller, card: str) -> dict[str, Any]:
     require(c, 'editor')
     with c.writing():
         return hh.card_credit_clear(card, c.m)
+
+
+def op_transfer_sent(c: Caller, card: str, amount: int | None = None,
+                     expected_sent: int | None = None) -> dict[str, Any]:
+    """Mark the transfer to a card as sent, waiting to post (D-134); `amount` defaults to what is still to send."""
+    require(c, 'contributor')
+    bucket = next((b for b in views.buckets(hh.load(c.m), today=c.m.today) if b['card'] == card), None)
+    if amount is None:
+        if bucket is None or not bucket['to_move']:
+            raise ApiError(400, 'invalid', 'Nothing is left to send to this card (see get_card_bucket).')
+        amount = int(bucket['to_move'])
+    if expected_sent is None:
+        expected_sent = bucket['sent'] if bucket else 0
+    with c.writing():
+        return hh.card_transfer_sent(card, hh.SentBody(amount=amount, expected_sent=expected_sent), c.m)
+
+
+def op_transfer_unsent(c: Caller, card: str) -> dict[str, Any]:
+    require(c, 'contributor')
+    with c.writing():
+        return hh.card_transfer_unsent(card, c.m)
 
 
 def op_card_buckets(c: Caller, card: str | None = None) -> dict[str, Any]:

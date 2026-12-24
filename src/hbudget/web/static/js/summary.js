@@ -79,7 +79,7 @@ function actions(a) {
     catch (e) { say(b, e.message, 'err'); }
   } });
   return el('span', { class: 'row-actions' },
-    a.code === 'unbudgeted' ? el('a', { class: 'btn small', href: h + 'series?checkin=3', text: 'Add it to the bills' })
+    a.code === 'unbudgeted' ? el('a', { class: 'btn small', href: h + 'series?checkin=3#new', text: 'Add it to the bills' })
       : can('editor') ? el('a', { class: 'btn small', href: h + 'rules?checkin=3&payee=' + encodeURIComponent(payee), text: 'Make a rule' }) : null,
     ignore);
 }

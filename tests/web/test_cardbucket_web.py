@@ -76,3 +76,68 @@ def test_agents_charge_read_and_undo(admin: Client, anon) -> None:  # type: igno
     assert tool(anon, ro, 'get_card_bucket')['buckets'] == []
     assert tool(anon, rw, 'clear_card_credit', card=blue)['ok'] is True              # nothing to clear: still fine
     assert 'No credit card' in tool(anon, rw, 'clear_card_credit', card='nope')
+
+
+def test_a_charge_is_not_a_bill_to_schedule(admin: Client, anon) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+    blue, _ = setup(admin)
+    for name, card in (('Phone', None), ('Water', None), ('Lawn', blue)):
+        admin.api('POST', '/series', {'name': name, 'kind': 'bill', 'amount': 6000, 'schedule': SCHED, 'card': card})
+    phone = next(r for r in admin.api('GET', '/ledger').json()['rows'] if r['name'] == 'Phone')
+    charged = admin.api('POST', '/rows/%s/charge' % phone['id'],
+                        {'card': blue, 'amount': 6000, 'expected_amount': 6000}).json()['id']
+    # neither the charge nor a bill paid with a card is something to schedule
+    assert [r['name'] for r in admin.api('GET', '/checkin').json()['due']] == ['Water']
+    assert admin.api('GET', '/summary').json()['unscheduled']['count'] == 1
+    bills = tool(anon, make_token(admin), 'list_upcoming_bills', days=10)['bills']
+    assert {b['name']: b['needs_scheduling'] for b in bills} == {
+        'Phone': False, 'Water': True, 'Lawn': False, 'Grocery': False}
+    marks = {b['id']: b['card_charge'] for b in bills if b['card_charge']}
+    assert marks == {charged: {'charged_on': '2029-03-01', 'bill_due': '2029-03-05', 'from': phone['id']}}
+    item = admin.api('GET', '/card-buckets').json()['buckets'][0]['by_hand'][0]
+    assert (item['on'], item['bill_due']) == ('2029-03-01', '2029-03-05')
+
+
+def test_transfer_sent_on_the_page_api(admin: Client, app: Any, tmp_path: Any) -> None:
+    blue, g = setup(admin)
+    admin.api('POST', '/rows/%s/charge' % g['id'], {'card': blue, 'amount': 8740, 'expected_amount': 25000})
+    chart = admin.api('GET', '/ledger').json()['chart']
+    wife, viewer = (as_role(admin, app, tmp_path, r) for r in ('contributor', 'viewer'))
+    path = '/card-transfer/%s/' % blue
+    assert viewer.api('POST', path + 'sent', {'amount': 8000, 'expected_sent': 0}).status_code == 403
+    assert wife.api('POST', path + 'sent', {'amount': 8000, 'expected_sent': 0}).status_code == 200
+    # the other person's page still says nothing was sent
+    assert admin.api('POST', path + 'sent', {'amount': 8000, 'expected_sent': 0}).status_code == 409
+    assert admin.api('POST', path + 'sent', {'amount': 0}).status_code == 400
+    assert admin.api('POST', '/card-transfer/nope/sent', {'amount': 5}).status_code == 400
+    assert admin.api('POST', '/card-transfer/nope/unsent', {}).status_code == 404
+    b = admin.api('GET', '/home').json()['buckets'][0]
+    assert (b['total'], b['sent'], b['sent_on'], b['to_move']) == (8740, 8000, '2029-03-01', 740)
+    assert admin.api('GET', '/ledger').json()['chart'] == chart                    # still counted
+    # a backup carries it, and editing the card on Debts keeps it
+    doc = admin.get('/api/h/%d/export/backup.json' % admin.hid).json()
+    assert '80' in str(doc) and 'transfer_sent_on' in str(doc)
+    edited = {'name': 'Blue', 'kind': 'credit_card', 'balance': 100}
+    assert admin.api('PUT', '/accounts/' + blue, edited).status_code == 200
+    assert admin.api('GET', '/card-buckets').json()['buckets'][0]['sent'] == 8000
+    # a card in the Trash comes back with it
+    gone = admin.api('DELETE', '/accounts/' + blue).json()['trash_id']
+    assert admin.api('POST', '/trash/%s/restore' % gone, {}).status_code == 200
+    assert admin.api('GET', '/card-buckets').json()['buckets'][0]['sent'] == 8000
+    r = wife.api('POST', path + 'unsent', {})
+    assert r.status_code == 200 and r.headers.get('X-Undo')
+    assert admin.api('GET', '/card-buckets').json()['buckets'][0]['to_move'] == 8740
+    assert wife.api('POST', '/undo', {'token': r.headers['X-Undo']}).status_code == 200
+    assert admin.api('GET', '/card-buckets').json()['buckets'][0]['sent'] == 8000
+
+
+def test_agents_mark_a_transfer(admin: Client, anon) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+    blue, g = setup(admin)
+    rw = make_token(admin, 'write', name='Writer')
+    assert 'Nothing is left to send' in tool(anon, rw, 'mark_transfer_sent', card=blue)
+    tool(anon, rw, 'charge_row_to_card', row_id=g['id'], card=blue, expected_amount=25000, amount=5000)
+    assert tool(anon, rw, 'mark_transfer_sent', card=blue)['ok'] is True           # all of it
+    b = tool(anon, rw, 'get_card_bucket', card=blue)['buckets'][0]
+    assert (b['total'], b['sent'], b['to_move']) == (5000, 5000, 0)
+    assert 'Nothing is left to send' in tool(anon, rw, 'mark_transfer_sent', card=blue)
+    assert tool(anon, rw, 'undo_transfer_sent', card=blue)['ok'] is True
+    assert tool(anon, rw, 'get_card_bucket', card=blue)['buckets'][0]['sent'] == 0

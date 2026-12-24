@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from .models import (
+    Account,
     AccountKind,
     Budget,
     CardTxn,
@@ -28,7 +29,8 @@ from .models import (
 from .rules import matches
 
 __all__ = ['AUTO_BACK_DAYS', 'AUTO_DAYS', 'Bucket', 'add_credit', 'buckets', 'charge', 'charged_from', 'clear_credit',
-           'credit_of', 'from_purchases', 'is_item', 'stale', 'uncharge']
+           'credit_of', 'from_purchases', 'is_item', 'mark_sent', 'sent_posted', 'stale', 'uncharge',
+           'unmark_sent']
 
 AUTO_DAYS = 7          # a purchase matches an open row due this many days either side of it (D-121)
 AUTO_BACK_DAYS = 14    # purchases older than this when they arrive are history, not new charges
@@ -41,6 +43,8 @@ class Bucket:
     by_hand: tuple[LedgerRow, ...]       # charged from a row by a person, oldest first
     automatic: tuple[LedgerRow, ...]     # due card bills on autopay and purchases the card showed, oldest first
     credit: Cents = 0                    # already moved to the card, not used by a charge yet (D-120)
+    sent: Cents = 0                      # a transfer on its way: sent, not posted yet (D-134)
+    sent_on: date | None = None
 
     @property
     def hand_total(self) -> Cents:
@@ -53,6 +57,11 @@ class Bucket:
     @property
     def total(self) -> Cents:
         return self.hand_total + self.auto_total
+
+    @property
+    def to_move(self) -> Cents:
+        """What the person still has to send: the total less what is on its way."""
+        return max(self.total - self.sent, 0)
 
 
 def is_item(r: LedgerRow, by_id: dict[str, Series], today: date) -> bool:
@@ -73,13 +82,16 @@ def buckets(budget: Budget, today: date) -> tuple[Bucket, ...]:
     items = [r for r in budget.rows if is_item(r, by_id, today)]
     order = [a.id for a in budget.accounts if a.kind is AccountKind.CREDIT_CARD]
     order += sorted({r.card for r in items if r.card and r.card not in order})
-    credit = {a.id: a.moved_ahead for a in budget.accounts}
+    accounts = {a.id: a for a in budget.accounts}
     out = []
     for card in order:
         mine = sorted((r for r in items if r.card == card), key=_oldest)
-        if mine or credit.get(card, 0) > 0:
+        a = accounts.get(card)
+        credit, sent = (a.moved_ahead, a.transfer_sent) if a else (0, 0)
+        if mine or credit > 0 or sent > 0:
             out.append(Bucket(card, tuple(r for r in mine if r.charge is not None and not r.charge.auto),
-                              tuple(r for r in mine if r.charge is None or r.charge.auto), credit.get(card, 0)))
+                              tuple(r for r in mine if r.charge is None or r.charge.auto), credit, sent,
+                              a.transfer_sent_on if a and sent else None))
     return tuple(out)
 
 
@@ -103,6 +115,40 @@ def add_credit(budget: Budget, card: str, cents: Cents) -> Budget:
 def clear_credit(budget: Budget, card: str) -> Budget:
     """The person says the credit was really paying the card down: it no longer covers charges."""
     return _set_credit(budget, card, 0)
+
+
+def mark_sent(budget: Budget, card: str, cents: Cents, *, on: date, today: date) -> Budget:
+    """The person sent `cents` from checking to the card and the bank has not posted it yet (D-134). Only a mark: every
+    item stays open and counted until a payment clears it. A second transfer before the first posts adds up."""
+    b = next((x for x in buckets(budget, today) if x.card == card), None)
+    a = next((x for x in budget.accounts if x.id == card and x.kind is AccountKind.CREDIT_CARD), None)
+    if a is None:
+        raise ValueError('No credit card with that id.')
+    if b is None or b.total == 0:
+        raise ValueError('Nothing is waiting to move to this card.')
+    if cents <= 0:
+        raise ValueError('The amount sent must be more than 0.')
+    new = replace(a, transfer_sent=a.transfer_sent + cents, transfer_sent_on=a.transfer_sent_on or on)
+    return replace(budget, accounts=tuple(new if x.id == card else x for x in budget.accounts))
+
+
+def unmark_sent(budget: Budget, card: str) -> Budget:
+    """The transfer was not sent after all, or is not coming."""
+    if not any(a.id == card and a.kind is AccountKind.CREDIT_CARD for a in budget.accounts):
+        raise ValueError('No credit card with that id.')
+    return replace(budget, accounts=tuple(replace(a, transfer_sent=0, transfer_sent_on=None) if a.id == card else a
+                                          for a in budget.accounts))
+
+
+def sent_posted(budget: Budget, card: str, cents: Cents, posted: date) -> Budget:
+    """A payment of `cents` to the card posted: that much is no longer on its way. One from before the transfer was
+    sent is another payment and leaves the mark alone."""
+    def one(a: Account) -> Account:
+        if a.id != card or not a.transfer_sent or (a.transfer_sent_on is not None and posted < a.transfer_sent_on):
+            return a
+        left = max(a.transfer_sent - cents, 0)
+        return replace(a, transfer_sent=left, transfer_sent_on=a.transfer_sent_on if left else None)
+    return replace(budget, accounts=tuple(one(a) for a in budget.accounts))
 
 
 def charged_from(rows: Iterable[LedgerRow], row_id: str) -> list[LedgerRow]:

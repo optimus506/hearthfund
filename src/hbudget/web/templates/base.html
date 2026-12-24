@@ -72,7 +72,7 @@
   <main id="main" class="main">
   {% block content %}{% endblock %}
   </main>
-  <p class="foot"><span id="brand">Hearthfund</span> {% if user %}<button type="button" class="linkbtn" id="whatsNewLink" title="What's new" aria-label="{{ version }}, what's new">{{ version }}</button>{% else %}{{ version }}{% endif %} · runs on your own server; {% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% else %}nothing leaves it.{% endif %}</p>
+  <p class="foot"><span id="brand">Hearthfund</span> {% if user %}<button type="button" class="linkbtn" id="whatsNewLink" title="What's new" aria-label="{{ version }}, what's new">{{ version }}</button>{% else %}{{ version }}{% endif %} · runs on your own server{% if plaid_on or not reminders_on %}; {% else %}.{% endif %}{% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% elif not reminders_on %}nothing leaves it.{% endif %}{% if reminders_on %} Bill reminders go out to the places members add.{% endif %}</p>
 </div>
 <script type="application/json" id="page-data">{{ page_data|tojson }}</script>
 <script type="module" src="{{ static }}/js/api.js"></script>

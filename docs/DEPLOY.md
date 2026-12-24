@@ -1,7 +1,8 @@
 # Deploying Hearthfund
 
 One container, one command. Your data stays in the `./data` folder next to `docker-compose.yml`;
-nothing is stored in the image and the app makes no outbound connections.
+nothing is stored in the image and the app makes no outbound connections unless you turn on an optional feature that
+needs them (Plaid, bill reminders).
 
 You need Docker with the Compose plugin **2.24 or later** (`docker compose version`); older versions cannot
 treat `.env` as optional.
@@ -454,6 +455,38 @@ same purchase could be added twice.
 deletes the stored access tokens; the transactions already brought in stay. Access tokens are stored encrypted
 with the key in `data/secret_key`: a database moved without that file (or a changed `HBUDGET_SECRET_KEY`) needs the
 bank linked again. Backups and exports never include them.
+
+## Bill reminders (optional)
+
+Off by default, because the app otherwise makes no outbound connections. To let members be reminded of bills, add to
+`.env` and restart (`docker compose up -d`):
+
+```sh
+HBUDGET_REMINDERS=1
+```
+
+Each member then opens **More > Reminders** and adds where they want to be told, and when. Nothing is sent for a
+member who adds nothing. A reminder names the bills and their dates, never an amount.
+
+- **Phone or browser:** open the app on that device at its **https** address and press **Notify this device**.
+  Browsers allow notifications only over HTTPS with a certificate the device trusts. On an iPhone, add the app to the
+  home screen first. The message travels through the browser maker's push service (Google, Mozilla, Apple or
+  Microsoft), encrypted so that only the device can read it. The server needs internet access; it does not have to be
+  reachable from the internet.
+- **Discord:** in the channel's settings choose Integrations > Webhooks > New Webhook, copy the address and paste it.
+  Everyone in the channel, and Discord, can read the reminders.
+- **E-mail:** needs a mail server that sends for you, for example your mail provider's with an app password:
+  ```sh
+  HBUDGET_SMTP_HOST=smtp.example.com
+  HBUDGET_SMTP_FROM=Hearthfund <budget@example.com>
+  HBUDGET_SMTP_USER=budget@example.com
+  HBUDGET_SMTP_PASSWORD_FILE=/data/smtp_password
+  ```
+  Put the password in the file the same way as the Plaid secret above. Port 587 with STARTTLS is the default; set
+  `HBUDGET_SMTP_SECURITY=tls` for port 465. A new address has to be confirmed with a code. Mail providers can read it.
+
+Set `HBUDGET_PUBLIC_URL` to put a link to the app in e-mail and Discord messages. Destinations are stored encrypted
+with the key in `data/secret_key`: after a change of that key, members add them again. Exports never include them.
 
 ## File ownership
 

@@ -57,8 +57,8 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `get_bank_connection` | read | The optional Plaid connection: linked banks, last sync, problems, postings waiting, and the bank's balance next to the checkbook's with the reason for a difference (`agree`, `postings`, `pending`, `unexplained`) and a plain-words `message` |
 | `sync_bank` | write | Sync with the banks linked through Plaid: new postings become one waiting bank upload (reconcile it as usual), card purchases go to the Card page. `refresh: true` asks the bank first (paid Plaid add-on; only when `get_bank_connection` says `can_refresh`) |
 | `get_paydays` | read | Money left before the next payday, the bills due before it, the pay periods after it (each with `balance_start` once its pay is in, `balance_end` just before the next pay, and `low`); `card_buckets` |
-| `get_card_bucket` | read | Per credit card, what is already on it and still has to move from checking: items charged by hand (who, when) and, as automatic items, due autopay card bills and purchases the linked card showed (`source`: hand, autopay or card), with totals, and `credit`: money already moved that the next charges use up (D-119, D-120) |
-| `list_upcoming_bills` | read | Open rows due in the next `days` (late ones included), status and balance after each |
+| `get_card_bucket` | read | Per credit card, what is already on it and still has to move from checking: items charged by hand (who, when) and, as automatic items, due autopay card bills and purchases the linked card showed (`source`: hand, autopay or card), with totals, and `credit`: money already moved that the next charges use up (D-119, D-120); `sent` / `sent_on`: a transfer on its way, `to_move`: what is still to send (D-134) |
+| `list_upcoming_bills` | read | Open rows due in the next `days` (late ones included), status and balance after each. `needs_scheduling`: a bill still to schedule from checking; `card_charge` (`charged_on`, `bill_due`, `from`): already on a card, waiting for the transfer (D-132) |
 | `get_forecast` | read | The balance after each date for the next `days`; the low in that window and over the whole forecast |
 | `can_we_afford` | read | Adds a purchase or extra income to the forecast without saving it: yes / tight / no |
 | `list_expected_items` | read | Money expected to come or go that the bank has not posted |
@@ -95,6 +95,8 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `undo_row_change` | write | Undo a row's Remove, Already paid or Change |
 | `charge_row_to_card` | write | Charged to credit card: `amount` (default all) of an open bill or spending row goes into the card's bucket, the rest stays on the row; `expected_amount` guards against charging the same money twice (D-119) |
 | `undo_card_charge` | write | Take back one charge: the bucket item leaves and its amount goes back on its row |
+| `mark_transfer_sent` | write | The transfer from checking to a card was sent and has not posted: `amount` (default what is still to send), `expected_sent`. A mark only: no money moves and the forecast stays the same until the payment is reconciled (D-134) |
+| `undo_transfer_sent` | write | Take back `mark_transfer_sent` |
 | `clear_card_credit` | write | The credit on a card was really paying it down: set it to nothing, so later charges count against checking again (D-120) |
 | `move_row` | write | List a row right after another (such as the payday that funds it) |
 | `set_hold_date` | write | Set or clear (`null`) a hold's latest date; after it the hold shows late |

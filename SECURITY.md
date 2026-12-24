@@ -42,5 +42,6 @@ Fixes go into the newest release only. Upgrading is `./scripts/upgrade.sh` ([doc
 ## How the app is meant to be run
 
 On your own machine or home network, or reached through Tailscale or a reverse proxy with HTTPS. It makes no
-outbound connections unless a household turns on the optional Plaid connection. Details and trade-offs:
+outbound connections unless the admin turns on the optional Plaid connection or bill reminders, and a household or
+member then uses them. Details and trade-offs:
 [docs/DEPLOY.md](docs/DEPLOY.md) and section 16 of [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

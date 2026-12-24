@@ -13,7 +13,7 @@ from typing import Literal
 
 from . import alerts as alerts_mod
 from . import forecast as fc
-from .cardbucket import add_credit, is_item
+from .cardbucket import add_credit, is_item, sent_posted
 from .ledger import change_amount, clear_row, generate, horizon_end, make_hold, order_key, ordered, reduce_row
 from .models import AccountKind, BankTxn, Budget, Kind, LedgerRow, PayeeRule, RowState, RuleKind, Status, row_status
 from .money import Cents, fmt
@@ -643,6 +643,8 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, str], *,
                 cleared.append(ClearedLine(r.id, r.name, r.due_date, p.part[1], t.id, 'part paid %s' % pid))
             if p.credit and p.card:
                 b = add_credit(b, p.card, p.credit)
+            if p.card:
+                b = sent_posted(b, p.card, abs(t.amount), t.posted)     # the transfer is no longer on its way (D-134)
     # the rows the person chose for a line (in the file's order): paid by it like any cleared row
     order = {t.id: i for i, t in enumerate(result.prepared.new)}
     assigned: list[tuple[str, Cents]] = []
@@ -657,6 +659,10 @@ def apply(budget: Budget, result: ReconcileResult, accept: Mapping[str, str], *,
             r = rows[keep]
             b = reduce_row(b, keep, part[tid], t.id)
             cleared.append(ClearedLine(keep, r.name, r.due_date, part[tid], t.id, 'chosen, part paid'))
+        # rows the person chose for the line: money already on a card means the line is the transfer to it (D-134)
+        chosen = (*assign[tid].clear, *([keep] if keep else ()))
+        for card in sorted({rows[i].card or '' for i in chosen if rows[i].charge is not None}):
+            b = sent_posted(b, card, abs(t.amount), t.posted)
         assigned.append((tid, sum(rows[i].amount for i in assign[tid].clear) + part[tid]))
     prep = result.prepared
     b = replace(b, start_balance=prep.latest_balance, as_of=prep.through, last_reconciled_through=prep.through,

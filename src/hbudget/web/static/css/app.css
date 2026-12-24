@@ -248,6 +248,15 @@ td.r small.sub { margin-left: auto; } td.neg small.sub { color: inherit; }
 .sheet-head h2 { margin: 0; outline: none; }
 .sheet-body { padding: 4px 14px 14px; } .sheet-body h3 { margin: 16px 0 6px; }
 html.sheet-open { overflow: hidden; }
+/* a form in the same kind of window (sheet.js, D-133): its buttons stay in view while it scrolls */
+.sheet.formsheet { scroll-padding: 64px 0 96px; }
+@media (min-width: 621px) { .sheet.formsheet { width: min(720px, calc(100vw - 32px)); } }
+.formsheet .form { align-items: start; } .formsheet details { margin-top: 12px; } .formsheet details .form { margin-top: 8px; }
+.sheet-foot { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+.sheet-foot .msg { flex: 1 1 100%; margin: 0; }
+.sheet-ask { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+.field-err, .req { color: var(--bad); } .field-err { font-size: .82rem; } [aria-invalid="true"] { border-color: var(--bad); }
 /* "What's new" after an upgrade (whatsnew.js, D-122) */
 .sheet.notes { width: min(720px, calc(100vw - 32px)); } .sheet.notes h4 { margin: 12px 0 4px; font-size: .9rem; }
 .sheet.notes ul { padding-left: 1.2rem; margin: 4px 0; } .sheet.notes li { margin: 4px 0; line-height: 1.45; }
@@ -488,6 +497,7 @@ pre.codes { font: 600 1.05rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas,
 .bill .form.charge > p { grid-column: 1 / -1; margin: 0; }
 .bill.oncard .name, .bill.oncard .amt { text-decoration: none; opacity: .8; }
 .group.bucket > p { margin: 0; padding: 6px 16px 8px; }
+.sentform { padding: 0 16px 10px; grid-template-columns: minmax(110px, 160px) auto; justify-content: start; }
 .group.holds { border-left: 3px solid var(--warn); }
 .group.holds > p { margin: 0; padding: 6px 16px 8px; }
 .holdadd { display: block; padding: 8px 16px; }

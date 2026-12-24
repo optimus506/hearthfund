@@ -19,10 +19,8 @@ from .models import (
     RowState,
     RuleKind,
     Severity,
-    Status,
     hold_late,
-    needs_scheduling,
-    row_status,
+    to_schedule,
 )
 from .money import Cents, fmt
 from .rules import classify
@@ -90,8 +88,7 @@ def unscheduled(budget: Budget, *, today: date) -> list[LedgerRow]:
     soon = today + timedelta(days=budget.settings.alerts.unscheduled_days)
     by_id = budget.series_by_id()
     return [r for r in sorted(budget.rows, key=lambda r: (r.due_date, r.order_date, r.seq))
-            if r.state is RowState.OPEN and r.kind is Kind.BILL and r.amount != 0 and r.due_date <= soon and not r.hold
-            and not r.card and row_status(r, by_id) is Status.NONE and needs_scheduling(r, by_id)]
+            if r.amount != 0 and r.due_date <= soon and to_schedule(r, by_id)]
 
 
 RECENT_MONTHS = 12          # repeating-payee alerts look at this many calendar months, this one included

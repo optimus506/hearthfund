@@ -135,6 +135,23 @@ def _plaid_daily(app: FastAPI, stop: threading.Event) -> None:
             log.exception('daily bank sync failed')
 
 
+REMINDERS_FIRST_WAIT = 60    # seconds after start before the first look for reminders to send
+REMINDERS_LOOK_EVERY = 600   # then this often; what was sent is stored, so nothing goes out twice
+
+
+def _reminders(app: FastAPI, stop: threading.Event) -> None:
+    """Bill reminders (D-131), for members who added a destination under More > Reminders."""
+    from .routes import reminders
+
+    wait = REMINDERS_FIRST_WAIT
+    while not stop.wait(wait):
+        wait = REMINDERS_LOOK_EVERY
+        try:
+            reminders.look(app)
+        except Exception:
+            log.exception('sending bill reminders failed')
+
+
 def _wants_json(request: Request) -> bool:
     return request.url.path.startswith(('/api/', '/mcp')) or 'application/json' in request.headers.get('accept', '')
 
@@ -207,6 +224,18 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(r).catch(() => caches.match(r)));
   }
 });
+// bill reminders (D-131): show what the server sent; a tap opens Bills. Only pages of this app are opened.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch (err) { /* shown without details */ }
+  const path = /^\\/h\\/\\d+\\/bills$/.test(d.path) ? d.path : '/';
+  e.waitUntil(self.registration.showNotification(d.title || 'Bill reminder', {
+    body: d.body || 'Open Hearthfund to see your bills.', icon: '%(static)s/icon-192.png', data: { path } }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.openWindow(e.notification.data.path));
+});
 """
 
 
@@ -249,6 +278,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(plaid.router)
         app.include_router(plaid.api)
         threading.Thread(target=_plaid_daily, args=(app, stop), daemon=True, name='hbudget-plaid-daily').start()
+    # bill reminders (D-131): off by default, and then nothing of them is loaded
+    app.state.templates.env.globals['reminders_on'] = settings.reminders
+    if settings.reminders:
+        from hbudget.db.reminders import reminder_key
+        from hbudget.io.notify import vapid_public
+
+        from .routes import reminders
+        app.state.reminder_key = reminder_key(secret_key(settings))
+        app.state.reminder_codes = {}      # user id -> when confirmation e-mails were sent
+        conn = connection.connect(settings.db_path)
+        try:
+            vapid = reminders.vapid_key(conn, app.state.reminder_key)
+        finally:
+            conn.close()
+        app.state.reminder_push_key = vapid_public(vapid)
+        app.state.reminder_channels = reminders.channels(settings, vapid)
+        app.include_router(reminders.router)
+        app.include_router(reminders.api)
+        threading.Thread(target=_reminders, args=(app, stop), daemon=True, name='hbudget-reminders').start()
     # pages link the versioned path, cached for a year; a new release or a changed file gives a new path (D-073)
     app.state.static_tag = static_tag()
     app.state.templates.env.globals['static'] = '/static/' + app.state.static_tag

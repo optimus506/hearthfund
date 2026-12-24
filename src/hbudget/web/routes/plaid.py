@@ -727,7 +727,7 @@ def _link_page(request: Request, conn: Any, auth: Any, m: Member | None, data: d
     s = request.app.state.settings
     ctx = page_context(request, conn, auth, title='Bank connection', household=m.household if m else None,
                        role=m.role if m else None, tab='connections',
-                       nav=nav(m.role, 'connections', plaid=True) if m else None, strip=False,
+                       nav=nav(m.role, 'connections', plaid=True, reminders=s.reminders) if m else None, strip=False,
                        page_data={'csrf': auth.csrf, 'plaid_script': LINK_SCRIPT, **data})
     r: Response = request.app.state.templates.TemplateResponse(request, 'connections.html', ctx)
     r.headers['content-security-policy'] = link_csp(s.plaid)

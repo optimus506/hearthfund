@@ -41,9 +41,10 @@ Contents
   action, and removed rows are kept (state `removed`) so they can be undone.
 - **Order is data.** The ledger is ordered by `(order_date, seq)`, never by due date alone (D-006).
 - **No personal data in the repo or the image.** Fixtures and examples are synthetic.
-- **No outbound network calls**, no CDNs, no telemetry. The one exception is opt-in: with `HBUDGET_PLAID` on and a
+- **No outbound network calls**, no CDNs, no telemetry. Two exceptions are opt-in. With `HBUDGET_PLAID` on and a
   household owner's consent, `hbudget.io.plaid` talks to Plaid's API host and the Bank connection page loads Plaid
-  Link (D-091, docs/PLAID.md). Off, that module is never imported.
+  Link (D-091, docs/PLAID.md). With `HBUDGET_REMINDERS` on, `hbudget.io.notify` sends to the destinations members
+  add (D-131). Off, those modules are never imported.
 
 ## 2. Repository layout
 
@@ -662,6 +663,9 @@ Pass 2, deferred txns in order (rows are reserved as proposals are made, so prop
   no credit-card account, or a card rule with no card, and nothing to pay ->
   `Unknown("card payment, but no open card-funded rows dated up to 7 days after it")`. Undoing the reconciliation
   puts the credit back as it was, and is refused when a charge has used it since.
+- "Transfer sent" (D-134): `Account.transfer_sent` and `transfer_sent_on` (migration 0033) mark a transfer that has not
+  posted. `cardbucket.sent_posted` lowers it by each card payment posted on or after that date when it is accepted (or
+  given card charges by hand), and undoing the reconciliation puts it back. The forecast never reads it.
 - The person's own choice (D-107): `assignable()` lists, for each money-out line that is unknown or has a proposal,
   the open bill and spending rows to offer (the proposal's own rows, then the card's rows, then the nearest dates;
   62 days back, 31 ahead, 40 at most). `apply(..., assign={txn_id: Assign(clear, reduce)})` clears the `clear` rows
@@ -1546,7 +1550,11 @@ next 8 weeks) are hidden behind "Show more".
   exception (D-091): the Plaid connection posts to `sandbox.plaid.com` or `production.plaid.com` only (no
   redirects), and only `/h/{hid}/connections` and `/plaid/oauth` widen the CSP (`script-src` Plaid Link's script,
   `frame-src https://cdn.plaid.com`, `connect-src` the API host) and send `Cross-Origin-Opener-Policy:
-  same-origin-allow-popups`. Tests run with a socket guard that fails any connection off the machine.
+  same-origin-allow-popups`. Bill reminders (D-131): `io/notify.py` posts only to the known push services and
+  `discord.com` (no redirects) and to the admin's mail server; `core/reminders.py` picks the bills, `db/reminders.py`
+  keeps the sealed destinations and what was sent (migration 0032), `web/routes/reminders.py` has the page and the
+  job (`look`), and `/sw.js` shows a push and opens Bills. A new channel is a class with `send` in `io/notify.py`.
+  Tests run with a socket guard that fails any connection off the machine.
 - **Two-factor sign-in (D-095, optional per user):** migration 0013 adds `users.totp_secret`,
   `totp_enabled_at`, `totp_last_step` and the tables `recovery_codes` (hashed, one use) and `login_challenges`
   (hashed token, 5 minutes). `core/totp.py` is the pure code maths, `core/qr.py` the QR encoder,

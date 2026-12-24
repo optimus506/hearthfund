@@ -387,6 +387,17 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.locator('#groups .editrow button:has-text("Charge it")').click()
         page.wait_for_selector('#groups .group.bucket >> text=Charged by hand $1.25')
         page.wait_for_selector('#groups .bill .meta >> text=$1.25 charged to')
+        # the transfer was sent (D-134): the box says so and asks for nothing more; "Not sent" takes it back
+        assert page.input_value('#groups .bucket .sentform input') == '1.25'
+        page.click('#groups .bucket .sentform button')
+        page.wait_for_selector('#groups .bucket >> text=Transfer sent, waiting to post')
+        assert 'On its way to' in page.inner_text('#groups .bucket .ghead') and page.locator('.sentform').count() == 0
+        if os.environ.get('HBUDGET_E2E_SHOTS'):
+            page.locator('#groups .bucket').first.screenshot(path=os.environ['HBUDGET_E2E_SHOTS'] + '/sent.png')
+        page.click('#groups .bucket button:has-text("Not sent")')
+        page.wait_for_selector('#groups .bucket .sentform')
+        if os.environ.get('HBUDGET_E2E_SHOTS'):
+            page.locator('#groups .bucket').first.screenshot(path=os.environ['HBUDGET_E2E_SHOTS'] + '/to-send.png')
         # on a phone the bucket's amount and Undo stay on the right of the name, not under it
         page.set_viewport_size({'width': 360, 'height': 780})
         beside = page.evaluate('''() => { const row = document.querySelector('#groups .group.bucket .bill');
@@ -481,6 +492,7 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         # Bill setup: "Every 3 months" is Monthly with every N filled in (D-099); the saved item says so and edits back
         page.goto(h + '/series')
         page.wait_for_selector('#seriesList table')
+        page.click('#newBtn')                                # the form opens in its own window (D-133)
         page.fill('#sName', 'Trash pickup')
         page.fill('#sAmount', '75.00')
         page.select_option('#sCadence', 'monthly:3')
@@ -492,6 +504,7 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         assert page.input_value('#sCadence') == 'monthly:3'
         page.fill('#sInterval', '4')                         # no choice of its own: plain Monthly, every 4
         assert page.input_value('#sCadence') == 'monthly' and page.is_visible('#sCadenceHint')
+        page.click('#sMore > summary')
         page.click('#sPartAdd')                              # a breakdown (D-118): the total says what is left
         page.locator('#sParts .part-row').nth(0).locator('.part-name').fill('Bins')
         page.locator('#sParts .part-row').nth(0).locator('.part-amount').fill('50')

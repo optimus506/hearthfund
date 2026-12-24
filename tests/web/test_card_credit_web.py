@@ -60,3 +60,37 @@ def test_count_the_credit_as_a_debt_payment(admin: Client, app: Any) -> None:
     assert admin.api('POST', '/card-credit/nope/clear', {}).status_code == 404
     assert admin.api('POST', '/card-credit/rewards/clear', {}).status_code == 200
     assert credit(admin) == 0 and admin.api('GET', '/card-buckets').json()['buckets'] == []
+
+
+def test_editing_the_card_keeps_its_credit(admin: Client, app: Any) -> None:
+    up, p = moved_first(admin, app)
+    card = next(x for x in p['proposals'] if x['kind'] == 'card_bundle')
+    admin.api('POST', '/reconcile/apply', {'upload_id': up['id'], 'fingerprint': p['fingerprint'],
+                                           'accept': {card['id']: 'clear'}})
+    got = credit(admin)
+    body = {'name': 'Rewards card', 'kind': 'credit_card', 'balance': 12300, 'apr_bp': 1999}
+    assert admin.api('PUT', '/accounts/rewards', body).status_code == 200
+    assert credit(admin) == got > 0
+
+
+def test_a_reconciliation_ends_a_sent_transfer_and_undo_brings_it_back(admin: Client, app: Any) -> None:
+    import_synthetic(admin)
+    app.state.clock = lambda: __import__('datetime').date(2029, 3, 5)
+    row = next(r for r in admin.api('GET', '/ledger').json()['rows'] if r['state'] == 'open' and r['amount'] > 0
+               and r['kind'] != 'income' and not r['card'])
+    assert admin.api('POST', '/rows/%s/charge' % row['id'], {'card': 'rewards', 'amount': 500}).status_code == 200
+    assert admin.api('POST', '/card-transfer/rewards/sent', {'amount': 500}).status_code == 200
+
+    def sent() -> list[Any]:
+        return [(b['sent'], b['sent_on']) for b in admin.api('GET', '/card-buckets').json()['buckets'] if b['sent']]
+    assert sent() == [(500, '2029-03-05')]
+    app.state.clock = lambda: __import__('datetime').date(2029, 3, 12)
+    up = upload(admin, 'export.csv', (FIX / 'synthetic' / 'bank.csv').read_bytes()).json()
+    p = admin.api('POST', '/reconcile/preview', {'upload_id': up['id']}).json()
+    card = next(x for x in p['proposals'] if x['kind'] == 'card_bundle')
+    assert admin.api('POST', '/reconcile/apply', {'upload_id': up['id'], 'fingerprint': p['fingerprint'],
+                                                  'accept': {card['id']: 'clear'}}).status_code == 200
+    assert sent() == []
+    rec = admin.api('GET', '/reconciliations').json()['reconciliations'][0]
+    assert admin.api('POST', '/reconciliations/%s/undo' % rec['id'], {}).status_code == 200
+    assert sent() == [(500, '2029-03-05')]

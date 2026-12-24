@@ -139,8 +139,8 @@ In rough order. Open an issue to argue for a different one.
       dollars and US formats only)
 - [ ] **More starter rule packs**: other countries, and packs shared by households
 - [ ] **Sign-in with passkeys**
-- [ ] **Bill-due reminders** by e-mail or a push service the household configures (off by default: the app
-      makes no outbound calls)
+- [x] **Bill-due reminders** by phone notification, e-mail or Discord (off by default: the app makes no outbound
+      calls; D-131)
 
 ## Not carried over from the earlier dashboard
 
