@@ -36,10 +36,13 @@ SECTIONS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                       ('access', 'API access', 'Tokens for other programs and AI agents')]),
 ]
 TABS = [(key, label) for _, _, pages in SECTIONS for key, label, _ in pages]
-SECTION_OF = {key: s for s, _, pages in SECTIONS for key, _, _ in pages} | {'connections': 'more'}
+SECTION_OF = {key: s for s, _, pages in SECTIONS for key, _, _ in pages} | {'connections': 'more', 'reminders': 'more'}
 # More > Bank connection has its own route (routes/plaid.py) and shows only when Plaid is turned on
 BANK = ('connections', 'Bank connection', 'Bring in bank and card transactions through Plaid (optional)')
-TITLES = dict(TABS) | {'bills': 'Bills by payday', 'checkup': 'Bill check-up', 'series': 'Bill setup',
+# More > Reminders too (routes/reminders.py), only with HBUDGET_REMINDERS on
+REMINDERS = ('reminders', 'Reminders', 'Be told about bills that are due: phone, e-mail or Discord')
+TITLES = dict(TABS) | {'reminders': 'Bill reminders',
+                       'bills': 'Bills by payday', 'checkup': 'Bill check-up', 'series': 'Bill setup',
                        'debts': 'Debts and payoff', 'plan': 'What if',
                        'reconcile': 'Bank and card uploads', 'subscriptions': 'Subscriptions and recurring charges',
                        'calendar': 'Cash-flow calendar', 'recap': 'Monthly recap',
@@ -54,15 +57,15 @@ def _allowed(role: str, key: str) -> bool:
     return ROLE_ORDER[role] >= ROLE_ORDER[MIN_ROLE.get(key, 'viewer')]
 
 
-def nav(role: str, tab: str, plaid: bool = False) -> dict[str, Any]:
+def nav(role: str, tab: str, plaid: bool = False, reminders: bool = False) -> dict[str, Any]:
     """The two navigation rows for `role` on page `tab`: sections (each opens its first page) and sub-pages.
-    `plaid` adds Bank connection to More, after Settings."""
+    `plaid` adds Bank connection and `reminders` adds Reminders to More, after Settings."""
     here = SECTION_OF[tab]
     sections = [{'key': s, 'label': label, 'href': pages[0][0], 'current': s == here} for s, label, pages in SECTIONS]
     subs = next(pages for s, _, pages in SECTIONS if s == here)
-    if here == 'more' and plaid:
+    if here == 'more' and (plaid or reminders):
         at = [k for k, _, _ in subs].index('settings') + 1
-        subs = [*subs[:at], BANK, *subs[at:]]
+        subs = [*subs[:at], *([REMINDERS] if reminders else []), *([BANK] if plaid else []), *subs[at:]]
     # the More page lists its pages itself; on the pages under it the row leaves the More page out
     sub = [{'key': k, 'label': label} for k, label, _ in subs if k != 'more' and _allowed(role, k)]
     if len(subs) < 2 or tab == 'more':
@@ -74,9 +77,9 @@ def nav(role: str, tab: str, plaid: bool = False) -> dict[str, Any]:
 
 def _page(request: Request, m: Member, tab: str, **extra: Any) -> Response:
     data = {'hid': m.hid, 'role': m.role, 'csrf': m.auth.csrf, 'household_name': m.household.name, **extra}
-    plaid = request.app.state.settings.plaid != 'off'
+    s = request.app.state.settings
     ctx = page_context(request, m.conn, m.auth, title=TITLES[tab], household=m.household, role=m.role, tab=tab,
-                       nav=nav(m.role, tab, plaid), strip=tab in STRIP, page_data=data)
+                       nav=nav(m.role, tab, s.plaid != 'off', s.reminders), strip=tab in STRIP, page_data=data)
     t = request.app.state.templates
     return t.TemplateResponse(request, tab + '.html', ctx)  # type: ignore[no-any-return]
 

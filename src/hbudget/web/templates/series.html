@@ -1,73 +1,87 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="card" aria-labelledby="h-s">
-  <div class="section-head"><h2 id="h-s">Pay, bills and spending</h2><button class="btn" id="genBtn" type="button">Extend the forecast</button></div>
+  <div class="section-head"><h2 id="h-s">Pay, bills and spending</h2><span class="row-actions"><button class="btn primary" id="newBtn" type="button">New item</button><button class="btn" id="genBtn" type="button">Extend the forecast</button></span></div>
   <p class="muted small">Everything that repeats: the pay that comes in, the bills that go out of checking, and spending budgets such as groceries. Each item makes dated rows in the forecast; changing one updates its future rows, and rows you changed by hand stay as they are. What you owe on cards and loans is on the <a href="debts">Debts</a> tab.</p>
   <div id="seriesList"></div>
-  <form class="form" id="seriesForm">
+</section>
+<dialog id="seriesDialog" class="sheet formsheet" aria-labelledby="sTitle">
+  <div class="sheet-head"><h2 id="sTitle">New item</h2><button class="btn" type="button" data-leave aria-label="Close this window">Close</button></div>
+  <form id="seriesForm" novalidate>
     <input type="hidden" id="sId">
-    <div class="field"><label for="sName">Name</label><input id="sName" type="text" maxlength="60" placeholder="e.g. Electric"></div>
-    <div class="field"><label for="sKind">Kind</label><select id="sKind"><option value="bill">Bill</option><option value="income">Pay</option><option value="spending">Spending budget</option></select></div>
-    <div class="field"><label for="sAmount">Amount</label><input id="sAmount" type="text" inputmode="decimal" placeholder="150.00"></div>
-    <div class="field wide"><span class="label" id="sPartsLabel">Breakdown (optional)</span>
-      <div id="sParts" class="parts" role="group" aria-labelledby="sPartsLabel"></div>
-      <div class="parts-foot"><button class="btn" id="sPartAdd" type="button">Add part</button> <span id="sPartsSum" class="small" aria-live="polite"></span></div>
-      <small class="muted">Split the amount into named parts, e.g. Holiday gifts: Mom, Dad, Kids, or Food: Groceries, Eating out. The amount above stays the budget; the parts are your plan for it.</small></div>
+    <div class="sheet-body">
+    <p class="muted small"><span class="req" aria-hidden="true">*</span> needed; the rest is optional.</p>
+    <div class="form">
+    <div class="field"><label for="sName">Name <span class="req" aria-hidden="true">*</span></label><input id="sName" aria-required="true" type="text" maxlength="60" placeholder="e.g. Electric"></div>
+    <div class="field"><label for="sKind">Kind</label><select id="sKind"><option value="bill">Bill</option><option value="income">Pay</option><option value="spending">Spending budget</option></select>
+      <small class="muted" id="sKindHint" hidden>The kind cannot change. To change it, add a new item and delete this one.</small></div>
+    <div class="field"><label for="sAmount">Amount <span class="req" aria-hidden="true">*</span></label><input id="sAmount" aria-required="true" type="text" inputmode="decimal" placeholder="150.00"></div>
     <div class="field"><label for="sCadence">Repeats</label><select id="sCadence"><option value="monthly">Monthly</option><option value="monthly:2">Every 2 months</option><option value="monthly:3">Every 3 months (quarterly)</option><option value="monthly:6">Every 6 months</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="yearly">Yearly</option><option value="once">One time</option></select>
       <small class="muted" id="sCadenceHint" hidden>Counted from the first date: a first date in December gives December, March, June and September.</small></div>
-    <div class="field"><label for="sStart">First date</label><input id="sStart" type="date"></div>
-    <div class="field"><label for="sEnd">Last date (optional)</label><input id="sEnd" type="date"></div>
     <div class="field"><label for="sInterval">Every N weeks or months</label><input id="sInterval" type="text" inputmode="numeric" value="1"></div>
+    <div class="field"><label for="sStart">First date <span class="req" aria-hidden="true">*</span></label><input id="sStart" aria-required="true" type="date"></div>
     <div class="field"><label for="sDay">Day of month</label><input id="sDay" type="text" inputmode="numeric" placeholder="1-31"></div>
-    <div class="field"><label for="sDays">Two days (twice a month)</label><input id="sDays" type="text" placeholder="1,15"></div>
-    <div class="field"><label for="sMonth">Month (yearly)</label><input id="sMonth" type="text" inputmode="numeric" placeholder="1-12"></div>
-    <div class="field"><label for="sWeekend">On a weekend</label><select id="sWeekend"><option value="none">Keep the date</option><option value="before">Move to Friday before</option><option value="after">Move to Monday after</option></select></div>
-    <div class="field"><label for="sFunded">Paid from</label><select id="sFunded"></select></div>
+    <div class="field"><label for="sDays">The two days <span class="req" aria-hidden="true">*</span></label><input id="sDays" type="text" placeholder="1,15"></div>
+    <div class="field"><label for="sMonth">Month (1-12)</label><input id="sMonth" type="text" inputmode="numeric" placeholder="1-12"></div>
     <div class="field"><label for="sStatus">Status</label><select id="sStatus"><option value="none">Not scheduled</option><option value="manual">Scheduled by hand</option><option value="autopay">Autopay</option></select></div>
-    <div class="field"><label for="sCard">Paid with card (account id)</label><input id="sCard" type="text" maxlength="40"></div>
-    <div class="field"><label for="sDebt">Pays this debt</label><select id="sDebt"><option value="">None</option></select>
-      <small class="muted" id="sDebtHint" hidden></small></div>
-    <div class="field"><label for="sGroup">Report group</label><input id="sGroup" type="text" maxlength="40"></div>
-    <div class="field wide"><label for="sLabels">Labels (commas between)</label><input id="sLabels" type="text" maxlength="140" list="sLabelsKnown" placeholder="e.g. blue card, pays itself down"><datalist id="sLabelsKnown"></datalist>
-      <small class="muted">A few short words shown as chips on every row of this item, on Bills and on Home. A row paid with a card gets its "on (card)" chip by itself.</small></div>
-    <div class="field"><label for="sNoSchedule"><input id="sNoSchedule" type="checkbox"> Nothing to schedule</label>
-      <small class="muted">For a line no payment is set up for, such as an allowance its charges pay down: its rows stay out of the "not scheduled" alert and the check-in list.</small></div>
+    <div class="field"><label for="sCard">Paid with card</label><select id="sCard"><option value="">No card (from checking)</option></select></div>
     <div class="field wide" id="sFundBox" hidden><label for="sFund"><input id="sFund" type="checkbox"> Save for this monthly (sinking fund)</label>
       <small class="muted">An even share is set aside on the 1st of each month until it is due, so that month does not take the whole cost. Progress is on Goals. The first date above is when the bill is paid, not when saving starts.</small>
       <p class="small fund-preview" id="sFundPreview" aria-live="polite" hidden></p></div>
     <div class="field" id="sFundWhereBox" hidden><label for="sFundWhere">Where the money waits</label><select id="sFundWhere"></select></div>
     <div class="field" id="sFundOpeningBox" hidden><label for="sFundOpening">Already saved</label><input id="sFundOpening" type="text" inputmode="decimal" placeholder="0.00"></div>
+    </div>
+    <details id="sMore"><summary>More options <span class="muted small" id="sMoreCount"></span></summary>
+    <div class="form">
+    <div class="field"><label for="sEnd">Last date (optional)</label><input id="sEnd" type="date"></div>
+    <div class="field"><label for="sWeekend">On a weekend</label><select id="sWeekend"><option value="none">Keep the date</option><option value="before">Move to Friday before</option><option value="after">Move to Monday after</option></select></div>
+    <div class="field"><label for="sFunded">Paid from</label><select id="sFunded"></select></div>
+    <div class="field"><label for="sDebt">Pays this debt</label><select id="sDebt"><option value="">None</option></select>
+      <small class="muted" id="sDebtHint" hidden></small></div>
+    <div class="field wide"><span class="label" id="sPartsLabel">Breakdown (optional)</span>
+      <div id="sParts" class="parts" role="group" aria-labelledby="sPartsLabel"></div>
+      <div class="parts-foot"><button class="btn" id="sPartAdd" type="button">Add part</button> <span id="sPartsSum" class="small" aria-live="polite"></span></div>
+      <small class="muted">Split the amount into named parts, e.g. Holiday gifts: Mom, Dad, Kids, or Food: Groceries, Eating out. The amount above stays the budget; the parts are your plan for it.</small></div>
+    <div class="field wide"><label for="sLabels">Labels (commas between)</label><input id="sLabels" type="text" maxlength="140" list="sLabelsKnown" placeholder="e.g. blue card, pays itself down"><datalist id="sLabelsKnown"></datalist>
+      <small class="muted">A few short words shown as chips on every row of this item, on Bills and on Home. A row paid with a card gets its "on (card)" chip by itself.</small></div>
+    <div class="field"><label for="sGroup">Report group</label><input id="sGroup" type="text" maxlength="40"></div>
+    <div class="field"><label for="sNoSchedule"><input id="sNoSchedule" type="checkbox"> Nothing to schedule</label>
+      <small class="muted">For a line no payment is set up for, such as an allowance its charges pay down: its rows stay out of the "not scheduled" alert and the check-in list.</small></div>
     <div class="field wide"><label for="sNotes">Notes</label><textarea id="sNotes" rows="2" maxlength="1000" placeholder="e.g. account number ending 1234, call to change the date"></textarea></div>
     <div class="field"><label for="sActive"><input id="sActive" type="checkbox" checked> Active</label></div>
-    <div class="field"><button class="btn primary" id="sSave" type="submit">Add</button></div>
-    <div class="field"><button class="btn" id="sCancel" type="button" hidden>Cancel</button></div>
+    </div>
+    </details>
+    </div>
+    <div class="sheet-foot"><p class="msg" id="sMsg" role="status" aria-live="polite" hidden></p>
+      <button class="btn primary" id="sSave" type="submit">Add</button><button class="btn" id="sCancel" type="button" data-leave>Cancel</button></div>
   </form>
-</section>
-<section class="card" id="seasonal" hidden aria-labelledby="h-sea">
-  <h2 id="h-sea">Seasonal amounts: <span id="seaName"></span></h2>
+</dialog>
+<dialog class="sheet formsheet" id="seasonal" aria-labelledby="h-sea">
+  <div class="sheet-head"><h2 id="h-sea">Seasonal amounts: <span id="seaName"></span></h2><button class="btn" type="button" data-leave aria-label="Close this window">Close</button></div>
+  <div class="sheet-body">
   <p class="muted small">Set the amount by month, e.g. <code>5-9=120, 10-4=40</code> (ranges may wrap the year end). Only future rows change.</p>
   <div class="form">
     <div class="field"><label for="seaRules">Months = amount</label><input id="seaRules" type="text"></div>
     <div class="field"><label for="seaFrom">From (optional)</label><input id="seaFrom" type="date"></div>
-    <div class="field"><button class="btn" id="seaDry" type="button">Preview</button></div>
-    <div class="field"><button class="btn primary" id="seaSave" type="button">Save</button></div>
   </div>
   <div id="seaResult"></div>
-</section>
-<section class="card" id="suggest" hidden aria-labelledby="h-sug">
-  <h2 id="h-sug">Suggest amounts: <span id="sugName"></span></h2>
+  </div>
+  <div class="sheet-foot"><p class="msg" id="seaMsg" role="status" aria-live="polite" hidden></p>
+    <button class="btn" id="seaDry" type="button">Preview</button><button class="btn primary" id="seaSave" type="button">Save</button><button class="btn" type="button" data-leave>Close</button></div>
+</dialog>
+<dialog class="sheet formsheet" id="suggest" aria-labelledby="h-sug">
+  <div class="sheet-head"><h2 id="h-sug">Suggest amounts: <span id="sugName"></span></h2><button class="btn" type="button" data-leave aria-label="Close this window">Close</button></div>
+  <div class="sheet-body">
   <p class="muted small">What this item really paid, and amounts worked out from it. Nothing changes until you pick one, preview it and press Use this.</p>
   <div class="form">
     <div class="field"><label for="sugMonths">Look back</label><select id="sugMonths"><option value="3">3 months</option><option value="6">6 months</option><option value="12" selected>12 months</option><option value="24">24 months</option></select></div>
     <div class="field"><label for="sugFrom">From (optional)</label><input id="sugFrom" type="date"></div>
   </div>
   <div id="sugBody"></div>
-  <div class="form">
-    <div class="field"><button class="btn" id="sugDry" type="button">Preview</button></div>
-    <div class="field"><button class="btn primary" id="sugSave" type="button">Use this</button></div>
-    <div class="field"><button class="btn" id="sugClose" type="button">Close</button></div>
-  </div>
   <div id="sugResult"></div>
-</section>
+  </div>
+  <div class="sheet-foot"><p class="msg" id="sugMsg" role="status" aria-live="polite" hidden></p>
+    <button class="btn" id="sugDry" type="button">Preview</button><button class="btn primary" id="sugSave" type="button">Use this</button><button class="btn" id="sugClose" type="button" data-leave>Close</button></div>
+</dialog>
 {% endblock %}
 {% block scripts %}<script type="module" src="{{ static }}/js/series.js"></script>{% endblock %}

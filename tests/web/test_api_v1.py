@@ -131,7 +131,7 @@ def test_read_endpoints(admin, anon):
     b = get(anon, '/bills', t, params={'days': 10}).json()
     assert [x['name'] for x in b['bills']] == ['Rent', 'Electric'] and b['through'] == '2029-03-11'
     assert set(b['bills'][0]) == {'id', 'name', 'kind', 'amount', 'direction', 'due', 'status', 'late', 'card',
-                                  'balance_after', 'note', 'labels', 'needs_scheduling'}
+                                  'balance_after', 'note', 'labels', 'needs_scheduling', 'card_charge'}
     assert get(anon, '/bills', t, params={'days': 0}).status_code == 400
     f = get(anon, '/forecast', t, params={'days': 20}).json()
     assert all(p['date'] <= '2029-03-21' for p in f['points'])
@@ -304,6 +304,7 @@ def test_mcp_handshake_and_tools(admin, anon):
     assert set(all_tools) - read_tools == {
         'add_expected_item', 'set_bill_status', 'set_expected_item_status', 'change_row_amount', 'add_row',
         'remove_row', 'mark_row_done', 'undo_row_change', 'charge_row_to_card', 'undo_card_charge', 'clear_card_credit',
+        'mark_transfer_sent', 'undo_transfer_sent',
         'move_row', 'set_hold_date', 'pay_hold_now',
         'upload_bank_export', 'reconcile_preview',
         'reconcile_apply', 'delete_upload', 'set_series_details', 'add_series', 'sync_bank',

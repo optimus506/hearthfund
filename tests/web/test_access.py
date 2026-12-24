@@ -58,6 +58,7 @@ ROLES = {
     ('PUT', '/flow-groups'): 'editor',
     ('POST', '/rows/{row_id}/charge'): 'contributor', ('POST', '/rows/{item_id}/uncharge'): 'contributor',
     ('GET', '/card-buckets'): 'viewer', ('POST', '/card-credit/{card}/clear'): 'editor',
+    ('POST', '/card-transfer/{card}/sent'): 'contributor', ('POST', '/card-transfer/{card}/unsent'): 'contributor',
     ('POST', '/import/billsystem'): 'owner', ('POST', '/import/workbook/preview'): 'owner',
     ('POST', '/import/workbook/commit'): 'owner',
     ('GET', '/export/backup.yaml'): 'editor', ('GET', '/export/backup.json'): 'editor',

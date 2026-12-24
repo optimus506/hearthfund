@@ -97,13 +97,27 @@ function holdForm() {
       el('div', { class: 'field' }, btn)));
 }
 
+// "Transfer sent": the amount starts with what is still to send, and can be the round figure that was really sent
+function sentForm(b, post) {
+  const id = 'sent-' + b.card, amt = el('input', { id, type: 'text', inputmode: 'decimal', value: centsInput(b.to_move) });
+  const form = el('form', { class: 'form sentform' }, el('div', { class: 'field' }, el('label', { for: id, text: 'Sent from checking' }), amt),
+    el('div', { class: 'field' }, el('button', { class: 'btn', type: 'submit', text: 'Transfer sent' })));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const cents = toCents(amt.value);
+    if (!(cents > 0)) { say(form, 'Enter the amount you sent, like 150 or 25.50.', 'err'); amt.focus(); return; }
+    post(form.querySelector('button'), 'sent', { amount: cents, expected_sent: b.sent });
+  });
+  return form;
+}
+
 // one card's bucket (D-119): money already on the card that still has to move from checking to it
 function bucketBox(b, opts) {
   const o = opts || {};
   const line = (x, auto) => el('div', { class: 'bill line', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
     el('div', { class: 'what' }, el('span', { class: 'name', text: x.name }),
       el('span', { class: 'meta', text: x.source === 'card' ? 'Bought on the card ' + fmtD(x.on) + ' (the bank showed it)'
-        : auto ? 'Autopay on the card · due ' + fmtD(x.due) : 'Charged ' + fmtD(x.on) + (x.by ? ' by ' + x.by : '') })),
+        : auto ? 'Autopay on the card · due ' + fmtD(x.due) : 'Charged ' + fmtD(x.on) + (x.by ? ' by ' + x.by : '') + (x.bill_due ? ' · bill due ' + fmtD(x.bill_due) : '') + ' · waiting for the transfer' })),
     el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(x.amount) }),
       (!auto || x.source === 'card') && !o.readOnly && can('contributor') ? el('button', { class: 'btn', type: 'button', text: 'Undo', 'aria-label': 'Take back the charge for ' + x.name,
         onclick: (ev) => rowAction({ id: x.id }, 'uncharge', {}, ev.currentTarget) }) : null));
@@ -116,11 +130,20 @@ function bucketBox(b, opts) {
       !o.readOnly && can('editor') ? el('button', { class: 'btn', type: 'button', text: 'Count as debt payment', title: 'It was paying the card down: stop using it for charges',
         onclick: async (ev) => { if (!arm(ev.currentTarget, 'Sure? Count as debt payment')) return;
           try { await busy(ev.currentTarget, () => api('POST', '/card-credit/' + encodeURIComponent(b.card) + '/clear', {})); await load(); } catch (e) { say(msg, e.message, 'err'); } } }) : null)) : null;
+  // sent at the bank, not posted yet (D-134): a mark only, the items stay counted until the payment clears them
+  const post = (btn, path, body) => busy(btn, () => api('POST', '/card-transfer/' + encodeURIComponent(b.card) + '/' + path, body)).then(load,
+    async (e) => { say(msg, e.message, 'err'); if (e.status === 409) await load(); });
+  const sent = b.sent ? el('div', { class: 'bill line', 'data-status': 'manual' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'what' }, el('span', { class: 'name', text: 'Transfer sent, waiting to post' }),
+      el('span', { class: 'meta', text: (b.sent_on ? 'Sent ' + fmtD(b.sent_on) + '. ' : '') + 'It clears these when the bank file shows it' })),
+    el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(b.sent) }),
+      !o.readOnly && can('contributor') ? el('button', { class: 'btn', type: 'button', text: 'Not sent', 'aria-label': 'Take back the transfer to ' + b.card_name,
+        onclick: (ev) => post(ev.currentTarget, 'unsent', {}) }) : null)) : null;
   return el('section', { class: 'group bucket', 'aria-label': 'To move to ' + b.card_name },
-    el('div', { class: 'ghead' }, el('span', { class: 'who' }, b.total ? 'To move to ' + b.card_name + ' now' : b.card_name),
-      el('span', { class: 'num' }, el('b', { text: b.total ? money(b.total) : '' }))),
+    el('div', { class: 'ghead' }, el('span', { class: 'who' }, b.to_move ? 'To move to ' + b.card_name + ' now' : b.sent ? 'On its way to ' + b.card_name : b.card_name),
+      el('span', { class: 'num' }, el('b', { text: b.to_move ? money(b.to_move) : '' }))),
     b.total ? el('p', { class: 'small muted' }, split + '. Already on the card: counted against checking until a card payment clears it.') : null,
-    credit,
+    b.to_move && !o.readOnly && can('contributor') ? sentForm(b, post) : null, sent, credit,
     ...b.automatic.map((x) => line(x, true)), ...b.by_hand.map((x) => line(x, false)));
 }
 

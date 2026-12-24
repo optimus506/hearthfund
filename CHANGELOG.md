@@ -9,6 +9,31 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Bill reminders**, by phone notification, e-mail or Discord. Each member chooses under More > Reminders where to be
+  told and when: some days before a bill is due (3 to start with), on the day, and once more when the date has passed
+  and the bill is not marked paid. A reminder names the bills and their dates, never an amount. Bills that are
+  scheduled, on autopay or paid with a card are left out unless you ask for them. Off until the server's admin sets
+  `HBUDGET_REMINDERS=1`, because the app otherwise makes no outside connections; e-mail also needs a mail server.
+  Setup: docs/DEPLOY.md, "Bill reminders" (D-131).
+- **Transfer sent.** A card's "To move" box on Bills has a "Transfer sent" button with the amount. The box then says the
+  transfer is waiting to post, and asks only for what is still to send. The forecast stays the same until the payment
+  is reconciled, which also ends the mark. "Not sent" takes it back. For agents: `mark_transfer_sent` and
+  `undo_transfer_sent` (D-134).
+
+### Changed
+- **Bill setup: adding and editing open in a window over the list**, full screen on a phone, so you keep your place.
+  Problems show under the field, less used fields are under "More options", "Paid with card" is now a list of your
+  cards, and closing asks first when you have typed something. Seasonal and Suggest open the same way (D-133).
+
+### Fixed
+- **Bills paid with a card no longer ask to be scheduled.** Home's check-in listed money already charged to a card,
+  and other bills paid with a card, under "Schedule what is due". Each charge in a card's "To move" box now also
+  shows the date its bill was due. For agents, `needs_scheduling` is true only for a bill that still has to be
+  scheduled from checking, and `card_charge` marks what is already on a card (D-132).
+- **Debts: editing a credit card keeps its credit.** Saving a card's name, rate or balance used to drop the money
+  already moved to it that no charge had used yet.
+
 ## 1.7.3 - 2026-12-22
 
 ### Changed

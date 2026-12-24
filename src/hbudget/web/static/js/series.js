@@ -1,6 +1,7 @@
 // Bill setup tab (Bills > Bill setup; the page key stays "series"): income, bills and spending lines (the recurring items rows are generated from), seasonal amounts.
 import { api, $, el, money, longD, toCents, centsInput, can, say, busy, submitter, arm, table, labelList, partsText } from './api.js';
 import { loadSummary } from './summary.js';
+import { formSheet, fieldError } from './sheet.js';
 
 const msg = $('msg');
 let series = [];
@@ -33,7 +34,7 @@ function render() {
 }
 
 function list(items) {
-  return table(['Name', { t: 'Amount', r: true }, 'Schedule', 'Status', ''], items.map((s) => el('tr', {},
+  return table(['Name', { t: 'Amount', r: true }, 'Schedule', 'Status', ''], items.map((s) => el('tr', { 'data-id': s.id },
     el('td', {}, s.name + (s.active ? '' : ' (paused)'), ...(s.labels || []).map((t) => el('span', { class: 'chip label', text: t })),
       s.no_schedule ? el('span', { class: 'chip label card', text: 'nothing to schedule' }) : null, s.notes ? el('div', { class: 'muted small', text: s.notes }) : null,
       s.parts && s.parts.length ? el('div', { class: 'small parts-line', text: partsText(s) }) : null),
@@ -41,29 +42,68 @@ function list(items) {
     el('td', { class: 'small', text: describe(s) + (s.funded_by ? ' · paid from ' + (series.find((x) => x.id === s.funded_by) || {}).name : '') }),
     el('td', { text: s.status }),
     el('td', { class: 'actions' }, can('editor') ? el('div', { class: 'row-actions' },
-      el('button', { class: 'btn', type: 'button', text: 'Edit', onclick: () => edit(s) }),
-      el('button', { class: 'btn', type: 'button', text: 'Seasonal', onclick: () => seasonal(s) }),
-      s.cycle_amounts.length ? null : el('button', { class: 'btn', type: 'button', text: 'Suggest', onclick: () => openSuggest(s) }),
+      el('button', { class: 'btn', type: 'button', text: 'Edit', 'data-act': 'edit', 'aria-label': 'Edit ' + s.name, onclick: (ev) => edit(s, ev.currentTarget) }),
+      el('button', { class: 'btn', type: 'button', text: 'Seasonal', 'data-act': 'seasonal', 'aria-label': 'Seasonal amounts for ' + s.name, onclick: (ev) => seasonal(s, ev.currentTarget) }),
+      s.cycle_amounts.length ? null : el('button', { class: 'btn', type: 'button', text: 'Suggest', 'data-act': 'suggest', 'aria-label': 'Suggest amounts for ' + s.name, onclick: (ev) => openSuggest(s, ev.currentTarget) }),
       el('button', { class: 'btn danger', type: 'button', text: 'Delete', onclick: (ev) => {
         if (!arm(ev.currentTarget, 'Delete future rows too?')) return;
         api('DELETE', '/series/' + encodeURIComponent(s.id)).then(load, (e) => say(msg, e.message, 'err')); } })) : null))));
 }
 
+// the item form, its seasonal amounts and its suggestions each open in a window over the list (D-133)
+const formWin = formSheet($('seriesDialog')), seaWin = formSheet($('seasonal')), sugWin = formSheet($('suggest'), { guard: false });
+// the list is drawn again after a save: the focus goes to the same button of the same item
+function focusItem(id, act) {
+  const b = document.querySelector('#seriesList tr[data-id="' + CSS.escape(id) + '"] [data-act="' + act + '"]');
+  if (b) b.focus();
+}
 const fields = ['sId', 'sName', 'sKind', 'sAmount', 'sCadence', 'sStart', 'sEnd', 'sInterval', 'sDay', 'sDays', 'sMonth', 'sWeekend', 'sFunded', 'sStatus', 'sCard', 'sDebt', 'sGroup', 'sActive', 'sNotes', 'sLabels', 'sNoSchedule'];
-function edit(s) {
+function edit(s, from) {
+  reset();
   $('sId').value = s.id; $('sName').value = s.name; $('sKind').value = s.kind; $('sAmount').value = centsInput(s.amount);
   const c = s.schedule;
   $('sCadence').value = c.cadence === 'monthly' && PRESETS.includes(c.interval) ? 'monthly:' + c.interval : c.cadence; $('sStart').value = c.start; $('sEnd').value = c.end || ''; $('sInterval').value = c.interval;
   $('sDay').value = c.day || ''; $('sDays').value = (c.days || []).join(','); $('sMonth').value = c.month || ''; $('sWeekend').value = c.weekend;
-  $('sFunded').value = s.funded_by || ''; $('sStatus').value = s.status; $('sCard').value = s.card || ''; $('sGroup').value = s.group || '';
+  $('sFunded').value = s.funded_by || ''; $('sStatus').value = s.status; fillCards(s.card); $('sCard').value = s.card || ''; $('sGroup').value = s.group || '';
   editing = s; fundShow(s.fund);
-  hint(); $('sActive').checked = s.active; $('sNotes').value = s.notes || ''; $('sLabels').value = (s.labels || []).join(', '); $('sNoSchedule').checked = !!s.no_schedule; setParts(s.parts || []); $('sSave').textContent = 'Save changes'; $('sCancel').hidden = false; $('sName').focus();
+  hint(); $('sActive').checked = s.active; $('sNotes').value = s.notes || ''; $('sLabels').value = (s.labels || []).join(', '); $('sNoSchedule').checked = !!s.no_schedule; setParts(s.parts || []); $('sSave').textContent = 'Save changes';
+  $('sTitle').textContent = 'Edit: ' + s.name; $('sKind').disabled = true; $('sKindHint').hidden = false;
   // the debt this item pays down (#97); an item with none is pre-filled with the debt of the same name
   const same = !s.debt && s.kind === 'bill' ? debts.find((a) => norm(a.name) === norm(s.name)) : null;
   $('sDebt').value = s.debt || (same ? same.id : '');
   $('sDebtHint').hidden = !same;
   $('sDebtHint').textContent = same ? 'Filled in because the names match; save to link them, or choose None.' : '';
+  shape(); $('sMore').open = !!same;
+  formWin.open({ from, focus: $('sName') });
 }
+function add(from) {
+  reset(); shape();
+  formWin.open({ from, focus: $('sName') });
+}
+$('newBtn').addEventListener('click', (ev) => add(ev.currentTarget));
+
+// only the fields that apply to the kind and the schedule are shown; one that already holds something stays
+const field = (id) => $(id).closest('.field');
+function shape() {
+  const c = cadence()[0], kind = $('sKind').value, held = editing || {};
+  const show = (id, yes) => { field(id).hidden = !yes; };
+  show('sInterval', c === 'weekly' || c === 'monthly');
+  show('sDay', c === 'monthly' || c === 'yearly'); show('sDays', c === 'semimonthly'); show('sMonth', c === 'yearly');
+  show('sEnd', c !== 'once' || (held.schedule && held.schedule.end));
+  show('sStatus', kind === 'bill' || (held.status && held.status !== 'none')); show('sNoSchedule', kind === 'bill' || held.no_schedule);
+  show('sFunded', kind !== 'income' || held.funded_by); show('sCard', kind !== 'income' || held.card);
+  show('sDebt', kind === 'bill' || held.debt);
+  moreCount();
+}
+// how many of the folded options are in use, so folding them hides nothing
+function moreCount() {
+  const n = ['sEnd', 'sFunded', 'sDebt', 'sLabels', 'sGroup', 'sNotes'].filter((id) => $(id).value.trim()).length +
+    ($('sWeekend').value !== 'none') + (readParts().length > 0) + $('sNoSchedule').checked + !$('sActive').checked;
+  $('sMoreCount').textContent = n ? '(' + n + ' set)' : '';
+}
+for (const id of ['sKind', 'sCadence', 'sInterval']) $(id).addEventListener('change', () => shape());
+$('sMore').addEventListener('input', () => moreCount());
+for (const ev of ['change', 'click']) $('sMore').addEventListener(ev, () => moreCount());
 // "Every 3 months" and its like are Monthly with "every N" filled in; the hint says which months that gives
 const PRESETS = [2, 3, 6];
 const cadence = () => $('sCadence').value.split(':');
@@ -78,17 +118,23 @@ $('sInterval').addEventListener('input', () => {
   hint();
 });
 const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-let debts = [];
+let debts = [], cards = [];
+function fillCards(held) {
+  const known = cards.some((a) => a.id === held);
+  $('sCard').replaceChildren(el('option', { value: '', text: 'No card (from checking)' }), ...cards.map((a) => el('option', { value: a.id, text: a.name })),
+    held && !known ? el('option', { value: held, text: held + ' (not in your accounts)' }) : '');
+}
 function fillDebts() {
   $('sDebt').replaceChildren(el('option', { value: '', text: 'None' }), ...debts.map((a) => el('option', { value: a.id, text: a.name })));
 }
 function reset() {
   for (const f of fields) { const n = $(f); if (n.type === 'checkbox') n.checked = true; else if (n.tagName !== 'SELECT') n.value = ''; }
   $('sKind').value = 'bill'; $('sCadence').value = 'monthly'; $('sWeekend').value = 'none'; $('sStatus').value = 'none'; $('sFunded').value = '';
-  editing = null; fundShow(null);
-  $('sInterval').value = '1'; $('sNoSchedule').checked = false; setParts([]); hint(); $('sSave').textContent = 'Add'; $('sCancel').hidden = true; $('sDebt').value = ''; $('sDebtHint').hidden = true;
+  for (const f of $('seriesForm').querySelectorAll('[aria-invalid]')) fieldError(f, '');
+  editing = null; fillCards(null); fundShow(null); say($('sMsg'), '');
+  $('sTitle').textContent = 'New item'; $('sKind').disabled = false; $('sKindHint').hidden = true; $('sMore').open = false;
+  $('sInterval').value = '1'; $('sNoSchedule').checked = false; setParts([]); hint(); $('sSave').textContent = 'Add'; $('sDebt').value = ''; $('sDebtHint').hidden = true;
 }
-$('sCancel').addEventListener('click', reset);
 
 // sinking fund (D-125): only for a cost that comes round yearly or every few months
 let editing = null, savers = [];
@@ -181,43 +227,74 @@ $('sPartAdd').addEventListener('click', () => {
 });
 $('sAmount').addEventListener('input', partsSum);
 function formBody() {
+  // a hidden schedule field counts only while the item keeps the schedule it was saved with
+  const same = editing && editing.schedule.cadence === cadence()[0], on = (id) => same || !field(id).hidden;
   const amount = toCents($('sAmount').value);
   const num = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
   return { name: $('sName').value.trim(), kind: $('sKind').value, amount,
-    schedule: { cadence: cadence()[0], start: $('sStart').value, end: $('sEnd').value || null, interval: num('sInterval') || 1,
-      day: num('sDay'), days: $('sDays').value.trim() ? $('sDays').value.split(',').map((x) => Number(x.trim())) : null, month: num('sMonth'), weekend: $('sWeekend').value },
+    schedule: { cadence: cadence()[0], start: $('sStart').value, end: on('sEnd') ? $('sEnd').value || null : null, interval: (on('sInterval') && num('sInterval')) || 1,
+      day: on('sDay') ? num('sDay') : null, days: on('sDays') && $('sDays').value.trim() ? $('sDays').value.split(',').map((x) => Number(x.trim())) : null, month: on('sMonth') ? num('sMonth') : null, weekend: $('sWeekend').value },
     funded_by: $('sFunded').value || null, status: $('sStatus').value, card: $('sCard').value.trim() || null, debt: $('sDebt').value || null, group: $('sGroup').value.trim() || null, active: $('sActive').checked,
     notes: $('sNotes').value.trim(), labels: labelList($('sLabels').value), no_schedule: $('sNoSchedule').checked, parts: readParts() };
 }
+// every problem is shown under its own field; the first one gets the focus
+function problems(body) {
+  const out = [], bad = (id, text) => out.push([id, text]), c = body.schedule.cadence;
+  const whole = (id, lo, hi) => { const v = $(id).value.trim(); return v === '' || (/^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi); };
+  const shown = (id) => !field(id).hidden;
+  if (!body.name) bad('sName', 'Enter a name.');
+  if (!(body.amount >= 0)) bad('sAmount', 'Enter an amount like 150 or 25.50.');
+  if (shown('sInterval') && !whole('sInterval', 1, 52)) bad('sInterval', 'A whole number from 1 to 52.');
+  if (!body.schedule.start) bad('sStart', 'Choose the first date.');
+  if (shown('sDay') && !whole('sDay', 1, 31)) bad('sDay', 'A day from 1 to 31.');
+  if (c === 'semimonthly') {
+    const d = body.schedule.days || [];
+    if (d.length !== 2 || d.some((x) => !(Number.isInteger(x) && x >= 1 && x <= 31)) || d[0] === d[1]) bad('sDays', 'Two different days, like 1,15.');
+  }
+  if (shown('sMonth') && !whole('sMonth', 1, 12)) bad('sMonth', 'A month from 1 to 12.');
+  if (body.schedule.end && body.schedule.start && body.schedule.end < body.schedule.start) bad('sEnd', 'This is before the first date.');
+  if (shown('sFundOpening') && $('sFundOpening').value.trim() && !(toCents($('sFundOpening').value) >= 0)) bad('sFundOpening', 'An amount like 150 or 25.50.');
+  return out;
+}
 $('seriesForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const body = formBody(), amount = body.amount;
-  const form = e.target;
-  if (!body.name || !(amount >= 0) || !body.schedule.start) { say(form, 'Enter a name, a positive amount and a start date.', 'err'); return; }
-  if (body.parts.some((p) => !(p.amount >= 0))) { say(form, 'A part\'s amount is a number like 100 or 25.50.', 'err'); return; }
-  if (body.parts.some((p) => !p.name && p.amount)) { say(form, 'Give each part with an amount a name.', 'err'); return; }
+  const body = formBody(), out = $('sMsg');
+  say(out, ''); say(msg, '');                    // the last save's "Saved" is not about this one
+  const wrong = problems(body);
+  for (const [id, text] of wrong) fieldError($(id), text);
+  if (wrong.length) {
+    const first = $(wrong[0][0]);
+    if ($('sMore').contains(first)) $('sMore').open = true;
+    say(out, wrong.length === 1 ? wrong[0][1] : wrong.length + ' fields need a look.', 'err'); first.focus(); return;
+  }
+  const part = body.parts.some((p) => !(p.amount >= 0)) ? 'A part\'s amount is a number like 100 or 25.50.'
+    : body.parts.some((p) => !p.name && p.amount) ? 'Give each part with an amount a name.' : '';
+  if (part) { $('sMore').open = true; say(out, part, 'err'); return; }
+  let id = $('sId').value;
   try {
-    const id = $('sId').value;
     await busy(submitter(e), async () => {
       const r = await (id ? api('PUT', '/series/' + encodeURIComponent(id), body) : api('POST', '/series', body));
-      await saveFund(id || r.id);
+      if (!id) { id = r.id; $('sId').value = id; }       // if the fund fails, Save again changes this item, not a second one
+      await saveFund(id);
     });
-    reset(); say(form, 'Saved. Future rows were updated.', 'ok'); await load();
-  } catch (err) { say(form, err.message, 'err'); }
+  } catch (err) { say(out, err.message, 'err'); return; }
+  await formWin.close();
+  try { await load(); say(msg, 'Saved. Future rows were updated.', 'ok'); focusItem(id, 'edit'); } catch (err) { say(msg, err.message, 'err'); }
 });
 
-function seasonal(s) {
-  const box = $('seasonal'); box.hidden = false;
-  $('seaName').textContent = s.name; box.dataset.id = s.id;
+function seasonal(s, from) {
+  $('seaName').textContent = s.name; $('seasonal').dataset.id = s.id; $('seaFrom').value = ''; say($('seaMsg'), '');
   $('seaRules').value = s.month_amounts.map(([m, c]) => m + '=' + (c / 100)).join(', ');
-  $('seaResult').replaceChildren(); $('seaRules').focus();
+  $('seaResult').replaceChildren(); fieldError($('seaRules'), '');
+  seaWin.open({ from, focus: $('seaRules') });
 }
 async function runSeasonal(dry, btn) {
   const id = $('seasonal').dataset.id;
   const rules = $('seaRules').value.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
     const [m, a] = x.split('='); return { months: (m || '').trim(), amount: toCents((a || '').trim()) };
   });
-  if (!rules.length || rules.some((r) => !r.months || !(r.amount >= 0))) { say(btn, 'Write rules like 5-9=120, 10-4=40.', 'err'); return; }
+  if (!rules.length || rules.some((r) => !r.months || !(r.amount >= 0))) { fieldError($('seaRules'), 'Write rules like 5-9=120, 10-4=40.'); $('seaRules').focus(); return; }
+  say($('seaMsg'), '');
   try {
     const r = await busy(btn, () => api('POST', '/series/' + encodeURIComponent(id) + '/seasonal', { rules, from: $('seaFrom').value || null, dry_run: dry }),
       dry ? 'Checking…' : 'Saving…');
@@ -225,18 +302,19 @@ async function runSeasonal(dry, btn) {
       el('tr', {}, el('td', { text: c.name + ' ' + longD(c.due) }), el('td', { class: 'r num', text: money(c.was) }), el('td', { class: 'r num', text: money(c.now) }))))
       : el('p', { class: 'muted', text: 'No rows change.' }),
       el('p', { class: 'num', text: 'Lowest balance ' + money(r.low) + ' (was ' + money(r.low_before) + ').' }));
-    if (!dry) { say(btn, 'Seasonal amounts saved.', 'ok'); await load(); }
-  } catch (e) { say(btn, e.message, 'err'); }
+    if (!dry) { seaWin.clean(); say($('seaMsg'), 'Seasonal amounts saved.', 'ok'); await load(); }
+  } catch (e) { say($('seaMsg'), e.message, 'err'); }
 }
 $('seaDry').addEventListener('click', (e) => runSeasonal(true, e.currentTarget));
 $('seaSave').addEventListener('click', (e) => runSeasonal(false, e.currentTarget));
 
 // Suggest amounts (D-108): the item's payments and amounts worked out from them, each with its forecast effect
 let sug = null;
-function openSuggest(s) {
-  const box = $('suggest'); box.hidden = false; box.dataset.id = s.id;
-  $('sugName').textContent = s.name; $('sugResult').replaceChildren();
-  loadSuggest().then(() => box.scrollIntoView({ block: 'start' }));
+function openSuggest(s, from) {
+  $('suggest').dataset.id = s.id; say($('sugMsg'), '');
+  $('sugName').textContent = s.name; $('sugResult').replaceChildren(); $('sugBody').replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
+  sugWin.open({ from });
+  loadSuggest();
 }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function monthsText(months) {
@@ -284,7 +362,8 @@ async function loadSuggest() {
 async function runSuggest(dry, btn) {
   const id = $('suggest').dataset.id;
   const pick = document.querySelector('input[name="sugPick"]:checked');
-  if (!pick) { say(btn, 'Pick a suggestion first.', 'err'); return; }
+  if (!pick) { say($('sugMsg'), 'Pick a suggestion first.', 'err'); return; }
+  say($('sugMsg'), '');
   const body = { choice: pick.value, months_back: Number($('sugMonths').value), from: $('sugFrom').value || null,
     include: [...document.querySelectorAll('.sugInc:checked')].map((x) => x.value), dry_run: dry };
   try {
@@ -293,21 +372,24 @@ async function runSuggest(dry, btn) {
       el('tr', {}, el('td', { text: c.name + ' ' + longD(c.due) }), el('td', { class: 'r num', text: money(c.was) }), el('td', { class: 'r num', text: money(c.now) }))))
       : el('p', { class: 'muted', text: 'No rows change.' }),
       el('p', { class: 'num', text: 'Lowest balance ' + money(r.low) + ' (was ' + money(r.low_before) + '), end ' + money(r.end) + ' (was ' + money(r.end_before) + ').' }));
-    if (!dry) { say(btn, 'Saved: ' + r.label.toLowerCase() + '.', 'ok'); await load(); await loadSuggest(); }
-  } catch (e) { say(btn, e.message, 'err'); }
+    if (!dry) { say($('sugMsg'), 'Saved: ' + r.label.toLowerCase() + '.', 'ok'); await load(); await loadSuggest(); }
+  } catch (e) { say($('sugMsg'), e.message, 'err'); }
 }
 $('sugMonths').addEventListener('change', loadSuggest);
 $('sugFrom').addEventListener('change', loadSuggest);
 $('sugDry').addEventListener('click', (e) => runSuggest(true, e.currentTarget));
 $('sugSave').addEventListener('click', (e) => runSuggest(false, e.currentTarget));
-$('sugClose').addEventListener('click', () => { $('suggest').hidden = true; });
+// a save in these two draws the list again while the window is open: closing it finds the item's new button
+for (const [id, act] of [['seasonal', 'seasonal'], ['suggest', 'suggest']]) {
+  $(id).addEventListener('close', () => { if (document.activeElement === document.body) focusItem($(id).dataset.id, act); });
+}
 
 $('genBtn').addEventListener('click', async (ev) => {
   const b = ev.currentTarget;
   try { const r = await busy(b, () => api('POST', '/generate', {}), 'Working…'); say(b, 'Rows generated through ' + longD(r.through) + '.', 'ok'); loadSummary(); }
   catch (e) { say(b, e.message, 'err'); }
 });
-if (!can('editor')) { $('seriesForm').hidden = true; $('genBtn').hidden = true; }
+if (!can('editor')) { $('newBtn').hidden = true; $('genBtn').hidden = true; }
 
 async function load() {
   const [sr, ac] = await Promise.all([api('GET', '/series'), api('GET', '/accounts')]);
@@ -315,14 +397,19 @@ async function load() {
   $('sLabelsKnown').replaceChildren(...[...new Set(series.flatMap((s) => s.labels || []))].sort().map((t) => el('option', { value: t })));
   debts = ac.accounts.filter((a) => !['checking', 'savings', 'investment'].includes(a.kind));
   savers = ac.accounts.filter((a) => ['savings', 'investment'].includes(a.kind));
-  fillDebts(); render(); loadSummary();
+  cards = ac.accounts.filter((a) => a.kind === 'credit_card');
+  if (!$('seriesDialog').open) fillDebts();
+  render(); loadSummary();
 }
 reset();
 load().then(() => {
-  const m = /^#suggest\/(.+)$/.exec(location.hash);
-  const s = m && series.find((x) => x.id === decodeURIComponent(m[1]));
-  if (s && !s.cycle_amounts.length) openSuggest(s);
-  const e = /^#edit\/(.+)$/.exec(location.hash);                      // from Goals: a fund that cost more
-  const it = e && series.find((x) => x.id === decodeURIComponent(e[1]));
-  if (it && can('editor')) edit(it);
+  // links from other pages: #suggest/<id> (Check-up), #edit/<id> (Goals: a fund that cost more), #new (an alert)
+  const m = /^#(suggest|edit)\/(.+)$/.exec(location.hash), isNew = location.hash === '#new';
+  if (!m && !isNew) return;
+  history.replaceState(history.state, '', location.pathname + location.search);   // closed means closed: a reload stays on the list
+  if (isNew) { if (can('editor')) add($('newBtn')); return; }
+  const s = series.find((x) => x.id === decodeURIComponent(m[2]));
+  if (!s) return;
+  const from = document.querySelector('#seriesList tr[data-id="' + CSS.escape(s.id) + '"] [data-act="' + m[1] + '"]');
+  if (m[1] === 'edit') { if (can('editor')) edit(s, from); } else if (!s.cycle_amounts.length) openSuggest(s, from);
 }).catch((e) => say(msg, e.message, 'err'));

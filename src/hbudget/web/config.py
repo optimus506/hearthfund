@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Literal
 
 CookieSecure = Literal['auto', 'true', 'false']
 PlaidMode = Literal['off', 'sandbox', 'production']
+SmtpSecurity = Literal['starttls', 'tls', 'none']
 
 
 class ConfigError(ValueError):
@@ -105,6 +107,14 @@ class Settings:
     plaid_refresh: bool = False      # offer "Refresh from the bank now": Plaid's paid on-demand refresh add-on
     plaid_liabilities: bool = False  # let an owner turn on Plaid Liabilities per bank (paid; D-106)
     plaid_secret: str | None = field(default=None, repr=False)
+    # bill reminders (D-131): off unless the server enables them; e-mail also needs a mail server
+    reminders: bool = False
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_security: SmtpSecurity = 'starttls'
+    smtp_user: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
+    smtp_from: str | None = None
     # tests lower these; production keeps the documented values
     scrypt_n: int = 2 ** 15
     scrypt_slots: int = 2
@@ -146,6 +156,14 @@ class Settings:
                 raise ConfigError('HBUDGET_PLAID is on: set HBUDGET_PLAID_CLIENT_ID')
             if not self.plaid_secret:
                 raise ConfigError('HBUDGET_PLAID is on: set HBUDGET_PLAID_SECRET or HBUDGET_PLAID_SECRET_FILE')
+        if self.smtp_host:
+            if not self.smtp_from or not re.fullmatch(r'[^\r\n]*[^\s@<>]+@[^\s@<>]+>?', self.smtp_from):
+                raise ConfigError('HBUDGET_SMTP_HOST is set: set HBUDGET_SMTP_FROM to the address reminders come from')
+            if bool(self.smtp_user) != bool(self.smtp_password):
+                raise ConfigError('HBUDGET_SMTP_USER and HBUDGET_SMTP_PASSWORD (or _FILE) must be set together')
+            if self.smtp_security == 'none' and self.smtp_password:
+                raise ConfigError('HBUDGET_SMTP_SECURITY=none would send the mail password unencrypted: use starttls '
+                                  'or tls')
 
     def warnings(self) -> list[str]:
         """Settings that work but weaken something; logged at start-up."""
@@ -194,6 +212,10 @@ class Settings:
         plaid = (e.get('HBUDGET_PLAID') or 'off').strip().lower()
         if plaid not in ('off', 'sandbox', 'production'):
             raise ConfigError('HBUDGET_PLAID must be off, sandbox or production')
+        reminders = _bool(e, 'HBUDGET_REMINDERS', False)
+        security = (e.get('HBUDGET_SMTP_SECURITY') or 'starttls').strip().lower()
+        if security not in ('starttls', 'tls', 'none'):
+            raise ConfigError('HBUDGET_SMTP_SECURITY must be starttls, tls or none')
         s = cls(
             data_dir=Path(e.get('HBUDGET_DATA_DIR') or './data'),
             host=(e.get('HBUDGET_HOST') or '127.0.0.1').strip(),
@@ -219,6 +241,13 @@ class Settings:
             plaid_refresh=plaid != 'off' and _bool(e, 'HBUDGET_PLAID_REFRESH', False),
             plaid_liabilities=plaid != 'off' and _bool(e, 'HBUDGET_PLAID_LIABILITIES', False),
             plaid_secret=_secret(e, 'HBUDGET_PLAID_SECRET') if plaid != 'off' else None,
+            reminders=reminders,
+            smtp_host=((e.get('HBUDGET_SMTP_HOST') or '').strip() or None) if reminders else None,
+            smtp_port=_int(e, 'HBUDGET_SMTP_PORT', 465 if security == 'tls' else 587, 1, 65535),
+            smtp_security=security,  # type: ignore[arg-type]
+            smtp_user=(e.get('HBUDGET_SMTP_USER') or '').strip() or None,
+            smtp_password=_secret(e, 'HBUDGET_SMTP_PASSWORD') if reminders else None,
+            smtp_from=(e.get('HBUDGET_SMTP_FROM') or '').strip() or None,
         )
         s.check()
         return s

@@ -1642,3 +1642,49 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Why:** the moves sum rows already listed, so in the amounts column they read as extra money out. A low equal to
   the opening balance repeats the figure next to it.
 - **Alternatives:** keeping the lines first with a muted amount (1.7.2): still confusing.
+
+## D-131 Bill reminders: opt-in, per member, three fixed ways out, names only (2026-12-22)
+- **Decision:** With `HBUDGET_REMINDERS` on, each member can add destinations under More > Reminders: a browser's push
+  service, an e-mail address (confirmed with a code) or a Discord webhook. One background job looks every 10 minutes
+  and, from the member's chosen hour in their own time zone, sends the open bills that are coming up, due today or up
+  to 7 days late. Each bill is sent once per stage and destination; a failure is shown on the page and tried again
+  after an hour. Text has names and dates, no amounts. By default only bills that Home would call "not scheduled"
+  count; a checkbox adds scheduled, autopay and card-paid ones. Holds, allowances and $0 rows never count.
+- **Why:** the owner asked for all three ways with room for more, for the three moments, and for names only. The
+  server switch keeps the "no outbound connections" promise, like Plaid (D-091). The hosts are fixed (known push
+  services, discord.com, the admin's mail server), so a member cannot make the server call an address on the home
+  network. Destinations are sealed like Plaid tokens, and are in no export, API answer or household backup.
+- **Alternatives:** `pywebpush`: a dependency with its own HTTP stack for about 60 lines on `cryptography`, which is
+  already here and is tested with the RFC's example. Household-wide settings: one member's phone should not
+  depend on another's choices. A free-form webhook: would let a member reach the home network from the server.
+
+## D-132 One rule for "still to schedule", and card charges are never bills to pay (2026-12-24)
+- **Decision:** `models.to_schedule` says whether an open bill still needs a payment set up: no status, paid from
+  checking, not a hold, not a card charge, not marked "nothing to schedule". The alert, the check-in and the agent
+  API's `needs_scheduling` all use it. A card charge also gives its bill's due date (`bill_due`), read from the row it
+  came from, so nothing new is stored.
+- **Why:** each place had its own version, so the check-in and the API asked to schedule bills that were already on a
+  card while the alert did not. `needs_scheduling` used to repeat the item's "nothing to schedule" switch only.
+- **Alternatives:** marking charges as scheduled when they are made: it would hide the difference between a payment
+  that is set up and money still to move.
+
+## D-133 Bill setup forms open in a window over the list (2026-12-24)
+- **Decision:** New item, Edit, Seasonal and Suggest each open a modal window (`sheet.js`, the look of the reconcile
+  review). Save and Cancel stay in view, problems show under their field and keep the window open, and Escape, Back,
+  Cancel or a click outside ask before typed changes are lost. Only fields that apply to the kind and schedule show;
+  a hidden one that already holds a value stays visible. Less used fields are under "More options", which says how
+  many are set. "Paid with card" is a list of the cards, and the kind is fixed while editing, as the server requires.
+- **Why:** the form sat under the whole list, so Edit jumped the page and one form did two jobs.
+- **Alternatives:** editing inside the list row: too narrow for these fields on a phone. The payee rules form scrolls
+  the same way and can use `sheet.js` later.
+
+## D-134 "Transfer sent" is a mark on the card, not a change to the forecast (2026-12-24)
+- **Decision:** A person can mark that the transfer to a card was sent (amount: what is still to send, or what they
+  really sent). It is kept on the card as one sum and the date of the first transfer. The bucket's items stay open and
+  counted until a payment clears them; the page and `to_move` then ask only for the rest. An accepted card payment
+  dated on or after the mark lowers it by the payment, so two transfers sent together end one by one. Undoing the
+  reconciliation puts it back unless it was changed by hand since. Contributors can mark it, like a status.
+- **Why:** between sending and posting the box kept asking for money that was already on its way.
+- **Alternatives:** a mark on each item: a transfer is one round sum, seldom the items' exact total. Taking the money
+  out of the forecast's bucket: the balance comes from the bank file, which has not seen the transfer yet, so it would
+  look higher than it is. Refusing to undo a reconciliation when the mark changed: it is only a mark.

@@ -45,12 +45,13 @@ function renderPay() {
 function buckets() {
   const bs = data.buckets || [];
   if (!bs.length) return '';
-  return el('ul', { class: 'list plain' }, ...bs.map((b) => b.total ? el('li', { class: 'item' },
-    el('span', { class: 'what' }, el('b', { text: 'To move to ' + b.card_name + ' now' }),
+  return el('ul', { class: 'list plain' }, ...bs.map((b) => b.total || b.sent ? el('li', { class: 'item' },
+    el('span', { class: 'what' }, el('b', { text: b.to_move ? 'To move to ' + b.card_name + ' now' : 'On its way to ' + b.card_name }),
       el('span', { class: 'small muted', text: [...b.automatic, ...b.by_hand].map((x) => x.name).join(', ') + ' · already on the card' +
         (b.auto_total && b.hand_total ? ' (automatic ' + money(b.auto_total) + ', by hand ' + money(b.hand_total) + ')' : '') +
+        (b.sent ? ' · ' + money(b.sent) + ' sent' + (b.sent_on ? ' ' + fmtD(b.sent_on) : '') + ', waiting to post' : '') +
         (b.credit ? ' · ' + money(b.credit) + ' already moved' : '') })),
-    el('b', { class: 'num', text: money(b.total) })) : el('li', { class: 'item' },
+    el('b', { class: 'num', text: money(b.to_move || b.total) })) : el('li', { class: 'item' },
     el('span', { class: 'what' }, el('b', { text: 'Already moved to ' + b.card_name }),
       el('span', { class: 'small muted', text: 'the next charges to it use this up' })),
     el('b', { class: 'num', text: money(b.credit) }))));

@@ -52,6 +52,7 @@ __all__ = [
     'row_key',
     'row_status',
     'slug',
+    'to_schedule',
 ]
 
 
@@ -350,6 +351,8 @@ class Account:
     notes: str = ''
     history: tuple[tuple[date, Cents], ...] = ()   # past balances (as of, balance), oldest first (payoff.record)
     moved_ahead: Cents = 0           # a card's credit (D-120): paid to it before anything was charged; charges use it
+    transfer_sent: Cents = 0         # a transfer to this card that was sent and has not posted yet (D-134); a mark
+    transfer_sent_on: date | None = None   # since when (the first one, when more were sent before any posted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +441,15 @@ def needs_scheduling(row: LedgerRow, series_by_id: dict[str, Series]) -> bool:
     """False for the rows of a recurring item marked "nothing to schedule" (D-104)."""
     series = series_by_id.get(row.series_id) if row.series_id else None
     return not (series and series.no_schedule)
+
+
+def to_schedule(row: LedgerRow, series_by_id: dict[str, Series]) -> bool:
+    """An open bill someone still has to set a payment up for: not scheduled, not on autopay, and paid from checking.
+    A bill paid with a credit card, and money already charged to one, need nothing scheduled: the payment to the
+    card does (D-132)."""
+    return (row.state is RowState.OPEN and row.kind is Kind.BILL and not row.hold and not row.card
+            and row.charge is None and row_status(row, series_by_id) is Status.NONE
+            and needs_scheduling(row, series_by_id))
 
 
 def hold_late(row: LedgerRow, today: date) -> bool:

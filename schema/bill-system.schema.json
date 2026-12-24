@@ -779,6 +779,14 @@
         "moved_ahead": {
           "$ref": "#/$defs/money",
           "description": "A credit card's credit (D-120): money moved to it before anything was charged; later charges use it up."
+        },
+        "transfer_sent": {
+          "$ref": "#/$defs/money",
+          "description": "A transfer to this credit card that was sent and has not posted yet (D-134)."
+        },
+        "transfer_sent_on": {
+          "$ref": "#/$defs/date",
+          "description": "The date the transfer was sent."
         }
       }
     },

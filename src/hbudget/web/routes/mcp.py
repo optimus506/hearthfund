@@ -125,7 +125,10 @@ TOOLS = [
     Tool('list_upcoming_bills', 'Upcoming bills', 'Open bills, income and spending rows due in the next `days` days '
          '(late ones included), with their status (autopay, manual = scheduled, none) and the balance after each. '
          '`amount` is positive; `direction` is in or out. `card` is set when a credit card pays the row. The id '
-         'keeps the scheduled date; `due` is the date after any weekend move.',
+         'keeps the scheduled date; `due` is the date after any weekend move. `needs_scheduling` is true only for a '
+         'bill someone still has to schedule from checking. `card_charge` marks money already charged to a credit '
+         'card (`charged_on`, `bill_due`): the bill is paid, and only the transfer to the card is left '
+         '(get_card_bucket).',
          'viewer', {'days': {**DAYS, 'default': 14}}, (), lambda c, days=14: v1.op_bills(c, days)),
     Tool('get_forecast', 'Balance forecast', 'The checkbook balance after each date for the next `days` days (late '
          'rows count on the first date). `low` is the lowest balance in that window; `horizon_low` is the lowest '
@@ -368,9 +371,22 @@ TOOLS = [
          'from checking to it (D-119): items charged by hand (charge_row_to_card: who and when) and card bills on '
          'autopay that are due (automatic), with totals. The forecast counts all of it against checking until a '
          'card payment clears it. `credit` is money already moved to the card that no charge has used yet (D-120): '
-         'a card payment pays the bucket first and the rest becomes credit; the next charges use it up. `card` '
-         'limits it to one card.', 'viewer',
+         'a card payment pays the bucket first and the rest becomes credit; the next charges use it up. `sent` '
+         '(since `sent_on`) is a transfer on its way that has not posted, `to_move` what is still to send (D-134). '
+         '`card` limits it to one card.', 'viewer',
          {'card': {'type': 'string', 'maxLength': 40}}, (), lambda c, card=None: v1.op_card_buckets(c, card)),
+    Tool('mark_transfer_sent', 'Transfer to a card sent', 'The person sent the money from checking to a credit card '
+         'and the bank has not posted it yet (D-134). `amount` in cents (default: `to_move` of get_card_bucket). Only '
+         'a mark, shown as "sent, waiting to post": the forecast does not change until the payment is reconciled, '
+         'which also ends the mark. It does not move any money. `expected_sent` is the `sent` you last read. Needs a '
+         'write token.', 'contributor',
+         {'card': {'type': 'string', 'maxLength': 40}, 'amount': {**CENTS, 'minimum': 1},
+          'expected_sent': {**CENTS, 'minimum': 0}}, ('card',),
+         lambda c, card, amount=None, expected_sent=None: v1.op_transfer_sent(c, card, amount, expected_sent),
+         idempotent=False),
+    Tool('undo_transfer_sent', 'Transfer not sent', 'Take back mark_transfer_sent: the transfer to the card was not '
+         'sent, or is not coming. Needs a write token.', 'contributor', {'card': {'type': 'string', 'maxLength': 40}},
+         ('card',), lambda c, card: v1.op_transfer_unsent(c, card), idempotent=True),
     Tool('clear_card_credit', 'Count card credit as a debt payment', 'The credit on a card (get_card_bucket) was '
          'really paying the card down: set it to nothing, so later charges count against checking again '
          '(D-120). Needs a write token.', 'editor', {'card': {'type': 'string', 'maxLength': 40}}, ('card',),

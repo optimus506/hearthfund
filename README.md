@@ -22,7 +22,9 @@ It works on a phone too ([picture](docs/img/home-phone.png)). The pictures show 
 name and amount in them is made up.
 
 **Privacy:** it runs on your own machine in one Docker container. Your data stays in a `./data` folder; the app makes
-no outbound connections, has no telemetry and loads nothing from the internet.
+no outbound connections, has no telemetry and loads nothing from the internet. Two optional features do connect out,
+and are off until you turn them on: the [Plaid connection](docs/PLAID.md) and
+[bill reminders](docs/DEPLOY.md#bill-reminders-optional).
 
 **Good to know before you start**
 

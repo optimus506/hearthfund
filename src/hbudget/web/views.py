@@ -1,7 +1,7 @@
 """Core objects -> JSON for the API. Money stays integer cents; dates are ISO strings."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -38,6 +38,7 @@ from hbudget.core.models import (
     is_late,
     row_key,
     row_status,
+    to_schedule,
 )
 from hbudget.core.paydays import CardTransfer
 from hbudget.core.payoff import PayoffPlan, PayoffResult
@@ -107,10 +108,11 @@ def home(budget: Budget, history: list[BankTxn], *, today: date, days: int = 60)
     # carry the balance to the horizon so the line ends at the right edge
     spark = head + ([[horizon, head[-1][1], None, 0]] if head and len(pts) > len(head) else [])
     per = paydays.periods(budget, f, today=today)
+    dues = due_dates(budget)
     return {'summary': s, 'spark': spark, 'today': today.isoformat(),
             'periods': [{'start': iso(p.start), 'end': iso(p.end), 'pay_in': p.pay_in, 'out': p.out,
                          'balance_start': p.balance_start, 'balance_end': p.balance_end, 'low': p.low,
-                         'rows': [row(r, by_id, None, today=today) for r in p.rows],
+                         'rows': [row(r, by_id, None, today=today, dues=dues) for r in p.rows],
                          'transfers': [card_transfer(t, budget) for t in p.transfers]} for p in per],
             'buckets': buckets(budget, today=today)}
 
@@ -125,7 +127,13 @@ def card_transfer(t: CardTransfer, budget: Budget) -> J:
             'rows': [{'id': r.id, 'name': r.name, 'due': iso(r.due_date), 'amount': r.amount} for r in t.rows]}
 
 
-def row(r: LedgerRow, by_id: dict[str, Series], balance: int | None, *, today: date) -> J:
+def due_dates(budget: Budget) -> dict[str, date]:
+    """Each row's due date by id: a card charge shows the date of the bill it came from (D-132)."""
+    return {r.id: r.due_date for r in budget.rows}
+
+
+def row(r: LedgerRow, by_id: dict[str, Series], balance: int | None, *, today: date,
+        dues: Mapping[str, date] | None = None) -> J:
     s = by_id.get(r.series_id or '')
     in_bucket = cardbucket.is_item(r, by_id, today)
     return {'id': r.id, 'key': row_key(r), 'series_id': r.series_id, 'name': r.name, 'kind': str(r.kind),
@@ -138,9 +146,11 @@ def row(r: LedgerRow, by_id: dict[str, Series], balance: int | None, *, today: d
             'hold': r.hold, 'hold_by': iso(r.hold_by),
             'in_bucket': in_bucket,
             'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
-                       'auto': r.charge.auto} if r.charge else None,
+                       'auto': r.charge.auto,
+                       'bill_due': iso((dues or {}).get(r.charge.from_row))} if r.charge else None,
             'labels': list(label_rules.shown(r, by_id)), 'own_labels': list(r.labels),
-            'no_schedule': s is not None and s.no_schedule, **(parts(s) if s is not None and s.parts else {})}
+            'no_schedule': s is not None and s.no_schedule, 'to_schedule': to_schedule(r, by_id),
+            **(parts(s) if s is not None and s.parts else {})}
 
 
 def parts(s: Series) -> J:
@@ -157,6 +167,7 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
     are left out unless `removed` asks for every removed row; `removed_total` counts them all."""
     by_id = budget.series_by_id()
     bal = {p.row_id: p.balance for p in f.points if p.row_id}
+    dues = due_dates(budget)
     running = budget.start_balance
     since = budget.last_reconciled_through
     rows = []
@@ -173,7 +184,7 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
             running = bal.get(r.id, running)
         if (start and r.order_date < start) or (end and r.order_date > end):
             continue
-        rows.append(row(r, by_id, running, today=today))
+        rows.append(row(r, by_id, running, today=today, dues=dues))
     fund_rows, fund_moves = fund_ledger(budget, today)
     for x in rows:
         if x['id'] in fund_rows:
@@ -225,14 +236,18 @@ def stretch_extras(x: paydays.Stretch, budget: Budget, today: date) -> list[J]:
 def buckets(budget: Budget, *, today: date) -> list[J]:
     """Each card's bucket (D-119): money already on the card that still has to move from checking to it."""
     names = card_names(budget)
+    dues = due_dates(budget)
 
     def item(r: LedgerRow) -> J:
         return {'id': r.id, 'name': r.name, 'amount': r.amount, 'on': iso(r.order_date), 'due': iso(r.due_date),
                 'by': r.charge.by if r.charge else None, 'from': r.charge.from_row if r.charge else None,
+                'bill_due': iso(dues.get(r.charge.from_row) if r.charge else r.due_date),
                 # where it came from: charged by a person, a purchase the linked card showed (D-121), or autopay
                 'source': 'autopay' if r.charge is None else 'card' if r.charge.auto else 'hand'}
     return [{'card': b.card, 'card_name': names.get(b.card, b.card), 'total': b.total, 'hand_total': b.hand_total,
-             'auto_total': b.auto_total, 'credit': b.credit, 'by_hand': [item(r) for r in b.by_hand],
+             'auto_total': b.auto_total, 'credit': b.credit,
+             # a transfer on its way (D-134), and what is still to send
+             'sent': b.sent, 'sent_on': iso(b.sent_on), 'to_move': b.to_move, 'by_hand': [item(r) for r in b.by_hand],
              'automatic': [item(r) for r in b.automatic]} for b in cardbucket.buckets(budget, today)]
 
 

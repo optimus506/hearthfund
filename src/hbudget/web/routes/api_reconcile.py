@@ -413,7 +413,12 @@ def _undo_data(before: Budget, after: Budget) -> dict[str, Any]:
             'balance_after': after.start_balance, 'as_of_after': views.iso(after.as_of),
             # card credit (D-120): what each card had before and after, when the reconciliation changed it
             'credit_before': {a.id: a.moved_ahead for a in before.accounts},
-            'credit_after': {a.id: a.moved_ahead for a in after.accounts}}
+            'credit_after': {a.id: a.moved_ahead for a in after.accounts},
+            # transfers on their way (D-134) that this reconciliation ended or lowered
+            'sent': {a.id: [[old_a.transfer_sent, views.iso(old_a.transfer_sent_on)],
+                            [a.transfer_sent, views.iso(a.transfer_sent_on)]]
+                     for a in after.accounts for old_a in before.accounts
+                     if a.id == old_a.id and a.transfer_sent != old_a.transfer_sent}}
 
 
 def undo(m: Member, rec_id: str) -> dict[str, Any]:
@@ -455,6 +460,12 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
             accounts = tuple(replace(a, moved_ahead=credit_before.get(a.id, a.moved_ahead))
                              if a.id in credit_before and credit_before[a.id] != credit_after.get(a.id) else a
                              for a in cur.accounts)
+            # a transfer it ended is on its way again, unless the mark was changed by hand since
+            for i, (was, left) in (data.get('sent') or {}).items():
+                accounts = tuple(replace(a, transfer_sent=was[0],
+                                         transfer_sent_on=date.fromisoformat(was[1]) if was[1] else None)
+                                 if a.id == i and [a.transfer_sent, views.iso(a.transfer_sent_on)] == left else a
+                                 for a in accounts)
             return replace(cur, rows=tuple(put.get(r.id, r) for r in cur.rows if r.id not in drop),
                            start_balance=data['start_balance'],
                            accounts=accounts,
