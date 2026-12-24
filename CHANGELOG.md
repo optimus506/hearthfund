@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-24
+
 ### Added
 - **Bill reminders**, by phone notification, e-mail or Discord. Each member chooses under More > Reminders where to be
   told and when: some days before a bill is due (3 to start with), on the day, and once more when the date has passed
