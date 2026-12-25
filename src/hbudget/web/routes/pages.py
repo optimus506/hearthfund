@@ -11,7 +11,16 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 
 from hbudget.db import repo
-from hbudget.web.deps import ROLE_ORDER, Admin, Conn, Member, member, page_context
+from hbudget.web.deps import (
+    LAST_HOUSEHOLD_COOKIE,
+    ROLE_ORDER,
+    Admin,
+    Conn,
+    Member,
+    member,
+    page_context,
+    secure_cookies,
+)
 
 router = APIRouter()
 
@@ -75,13 +84,23 @@ def nav(role: str, tab: str, plaid: bool = False, reminders: bool = False) -> di
     return {'sections': sections, 'sub': sub, 'section': here, 'more': more}
 
 
+def outside_nav() -> dict[str, Any]:
+    """The sections for a page outside a household (Account, Themes, Admin): none of them is the current one."""
+    sections = [{'key': s, 'label': label, 'href': pages[0][0], 'current': False} for s, label, pages in SECTIONS]
+    return {'sections': sections, 'sub': [], 'section': '', 'more': []}
+
+
 def _page(request: Request, m: Member, tab: str, **extra: Any) -> Response:
     data = {'hid': m.hid, 'role': m.role, 'csrf': m.auth.csrf, 'household_name': m.household.name, **extra}
     s = request.app.state.settings
     ctx = page_context(request, m.conn, m.auth, title=TITLES[tab], household=m.household, role=m.role, tab=tab,
                        nav=nav(m.role, tab, s.plaid != 'off', s.reminders), strip=tab in STRIP, page_data=data)
     t = request.app.state.templates
-    return t.TemplateResponse(request, tab + '.html', ctx)  # type: ignore[no-any-return]
+    r: Response = t.TemplateResponse(request, tab + '.html', ctx)
+    if request.cookies.get(LAST_HOUSEHOLD_COOKIE) != str(m.hid):
+        r.set_cookie(LAST_HOUSEHOLD_COOKIE, str(m.hid), httponly=True, samesite='lax', secure=secure_cookies(request),
+                     path='/', max_age=365 * 24 * 3600)
+    return r
 
 
 def _route(tab: str) -> None:

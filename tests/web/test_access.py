@@ -240,7 +240,7 @@ ADMIN_ROUTES = {('GET', '/overview'), ('GET', '/system'), ('POST', '/users'), ('
                 ('POST', '/users/{user_id}/2fa/reset'), ('POST', '/households'),
                 ('POST', '/households/{hid}/owner')}
 PUBLIC = {('GET', '/login'), ('POST', '/login'), ('GET', '/setup'), ('POST', '/setup'), ('POST', '/logout'),
-          ('GET', '/healthz'), ('GET', '/'), ('GET', '/offline'), ('GET', '/sw.js'),
+          ('GET', '/healthz'), ('GET', '/'), ('GET', '/about'), ('GET', '/offline'), ('GET', '/sw.js'),
           ('GET', '/login/code'), ('POST', '/login/code')}      # the code step: no session yet (D-095)
 SIGNED_IN = {('GET', '/logout'), ('GET', '/account'), ('POST', '/account/password'), ('GET', '/switch'),
              ('GET', '/admin'), ('GET', '/h/{hid}'), ('GET', '/account/2fa'), ('POST', '/account/2fa/start'),
@@ -249,7 +249,8 @@ SIGNED_IN = {('GET', '/logout'), ('GET', '/account'), ('POST', '/account/passwor
              # themes: each user's own (tests/web/test_themes.py)
              ('GET', '/account/themes'), ('GET', '/account/theme.css'), ('GET', '/account/themes/guide'),
              ('GET', '/account/themes/{theme_id}/theme.json'), ('GET', '/api/themes'), ('POST', '/api/themes'),
-             ('PUT', '/api/themes/current'), ('POST', '/api/themes/preview'), ('PUT', '/api/themes/{theme_id}'),
+             ('PUT', '/api/themes/current'), ('PUT', '/api/themes/motion'),
+             ('POST', '/api/themes/preview'), ('PUT', '/api/themes/{theme_id}'),
              ('DELETE', '/api/themes/{theme_id}')}
 
 

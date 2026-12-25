@@ -32,7 +32,7 @@ def _state(conn: Conn, user_id: int) -> dict[str, Any]:
     current = user.theme if theme_of(conn, user) else None
     builtin = [{'id': '', 'doc': looks.DEFAULT}, *({'id': k, 'doc': v} for k, v in looks.BUILTIN.items())]
     mine = [{'id': 'my:%d' % i, 'doc': doc} for i, doc in themes.listing(conn, user_id)]
-    return {'current': current or '', 'builtin': builtin, 'mine': mine}
+    return {'current': current or '', 'builtin': builtin, 'mine': mine, 'motion': user.scene_motion}
 
 
 @router.get('/account/themes', response_class=HTMLResponse)
@@ -40,7 +40,7 @@ def themes_page(request: Request, conn: Conn, auth: CurrentAuth) -> Response:
     options = [(key, looks.OPTION_LABELS[key], [(v, label) for v, (label, _) in values.items()])
                for key, values in looks.OPTIONS.items()]
     ctx = page_context(request, conn, auth, title='Themes', page_data={'csrf': auth.csrf},
-                       colours=looks.COLOURS, options=options, max_name=looks.MAX_NAME)
+                       scene_js=True, colours=looks.COLOURS, options=options, max_name=looks.MAX_NAME)
     return request.app.state.templates.TemplateResponse(request, 'themes.html', ctx)  # type: ignore[no-any-return]
 
 
@@ -83,6 +83,15 @@ def choose_theme(conn: Conn, auth: CurrentAuth,
     if theme and theme not in looks.BUILTIN and not mine:
         raise ApiError(404, 'not_found', 'That theme is gone.')
     themes.choose(conn, auth.user.id, theme or None)
+    return _state(conn, auth.user.id)
+
+
+@router.put('/api/themes/motion')
+def set_motion(conn: Conn, auth: CurrentAuth,
+               motion: Annotated[str, Body(embed=True, max_length=10)]) -> dict[str, Any]:
+    if motion not in themes.MOTIONS:
+        raise ApiError(400, 'validation', 'Choose moving, still or off.')
+    themes.set_motion(conn, auth.user.id, motion)
     return _state(conn, auth.user.id)
 
 

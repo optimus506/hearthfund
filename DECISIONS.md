@@ -1700,3 +1700,26 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   a file from someone else cannot run code, load anything from outside or hide parts of a page.
 - **Alternatives:** custom CSS: far more freedom, but it breaks on upgrades and is not safe to share. Pictures and video as
   backgrounds: uploads to check and store, for little gain. A theme per household: tastes differ inside one.
+
+## D-136 AGPL-3.0 instead of MIT (2026-12-25)
+- **Decision:** From the release after 1.9.0 the project is under the GNU AGPL, version 3 only. Every page's footer shows the
+  copyright and links to `/about`, which needs no sign-in: license, no warranty, and where the source is
+  (`hbudget.SOURCE_URL`).
+- **Why:** the owner does not want someone to take the app, close it, put another name on it and sell or host it. Under the
+  AGPL that is only possible with the source offered to its users, and section 5(d) makes changed versions keep the
+  legal notices. Every contribution so far was the project's own, and all dependencies have compatible licenses.
+- **Alternatives:** MIT: allows exactly that. GPL-3.0: does not cover an app that is only hosted. A license that forbids
+  selling: not open source, and it would shut out harmless uses too.
+
+## D-137 Scenes are drawn by the app and stay out of the way of text; pages about the person keep the sections (2026-12-25)
+- **Decision:** A theme may name a scene (`none`, `lagoon`, `forest`, `ledger`, `sunset`); `scene.js` draws it, by day or by night
+  after the colour scheme in use. On wide screens it is fixed behind the page with the content column cut out; on narrow ones
+  it is a strip after the footer. Moving, Still or Off is kept per person (migration 0035), and a device that asks for less
+  motion gets the still picture. High contrast and the default look have none.
+  Account, Themes and Admin show the sections of the household the browser had open last (a cookie, checked against the
+  memberships), or of the only one. With several and none opened yet, Home leads to the list on Account.
+- **Why:** the user wanted the themes to have character, and a user got stuck on the Themes page. Names instead of drawings in
+  the file keep D-135: a theme is data and safe to share.
+- **Alternatives:** scenes behind the whole page: something would move behind headings and links. Pictures or video: heavy, and
+  they cannot follow day and night or be stilled. Writing the last household to the database on every page view: a
+  write for each read.

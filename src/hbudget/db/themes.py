@@ -9,6 +9,7 @@ from typing import Any
 from .connection import transaction
 
 MAX_THEMES = 20
+MOTIONS = ('moving', 'still', 'off')
 
 
 def listing(conn: sqlite3.Connection, user_id: int) -> list[tuple[int, dict[str, Any]]]:
@@ -24,6 +25,11 @@ def get(conn: sqlite3.Connection, user_id: int, theme_id: int) -> dict[str, Any]
 def choose(conn: sqlite3.Connection, user_id: int, theme: str | None) -> None:
     with transaction(conn):
         conn.execute('UPDATE users SET theme = ? WHERE id = ?', (theme, user_id))
+
+
+def set_motion(conn: sqlite3.Connection, user_id: int, motion: str) -> None:
+    with transaction(conn):
+        conn.execute('UPDATE users SET scene_motion = ? WHERE id = ?', (motion, user_id))
 
 
 def save(conn: sqlite3.Connection, user_id: int, doc: dict[str, Any], theme_id: int | None = None) -> int | None:

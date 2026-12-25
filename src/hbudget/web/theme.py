@@ -58,6 +58,14 @@ OPTIONS: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
                                           'linear-gradient(90deg, var(--tint) 1px, transparent 1px)',
                           '--page-size': '24px 24px'}),
     },
+    # a drawing beside the page (static/js/scene.js); the app draws it, a theme only names it (D-137)
+    'scene': {
+        'none': ('None', {}),
+        'lagoon': ('Fish tank', {}),
+        'forest': ('Forest', {}),
+        'ledger': ('Handwriting', {}),
+        'sunset': ('Sunset sky', {}),
+    },
 }
 # the app's own look, as in app.css (tests check they match): every stylesheet states all of it, so a preview over
 # another theme shows nothing of that one
@@ -69,7 +77,7 @@ BASE_LOOK = {
     '--btn-pad': '6px 11px', '--page-image': 'none', '--page-size': 'auto', '--page-repeat': 'repeat',
 }
 OPTION_LABELS = {'buttons': 'Buttons', 'corners': 'Corners', 'font': 'Font', 'spacing': 'Spacing',
-                 'backdrop': 'Background style'}
+                 'backdrop': 'Background style', 'scene': 'Scene'}
 
 # the app's own colours with a meaning, as in app.css (tests check they match)
 _FIXED = {
@@ -103,19 +111,20 @@ BUILTIN: dict[str, dict[str, Any]] = {
     'forest': _builtin('Forest',
                        _palette('#eff4ec', '#fcfefa', '#1d2b20', '#2f6b3f', '#55655a', '#d3dfd0'),
                        _palette('#0f1712', '#18231b', '#e4eee5', '#8fce9b', '#94a699', '#2a3a2e'),
-                       corners='round', buttons='soft'),
+                       corners='round', buttons='soft', scene='forest'),
     'lagoon': _builtin('Lagoon',
                       _palette('#e9f4f7', '#ffffff', '#10303a', '#0b6a80', '#435d66', '#cbe0e6'),
                       _palette('#08171d', '#0f232b', '#dff0f4', '#62c8dc', '#8aa6ae', '#1e3a44'),
-                      backdrop='gradient', corners='round'),
+                      backdrop='gradient', corners='round', scene='lagoon'),
     'sunset': _builtin('Sunset',
                        _palette('#fdf2ec', '#fffdfb', '#3a2230', '#a83a52', '#765a66', '#f0d9d0'),
                        _palette('#1c1220', '#281a2d', '#f7e8ee', '#ff9d8a', '#b59dab', '#40293f'),
-                       backdrop='gradient', font='rounded'),
+                       backdrop='gradient', font='rounded', scene='sunset'),
     'ledger': _builtin('Ledger paper',
                        _palette('#f4eddc', '#fdf9ee', '#33291b', '#7a4a1e', '#6b5d48', '#ddd0b5'),
                        _palette('#1a1610', '#251f17', '#efe5d2', '#dfb27a', '#a99a82', '#3b3225'),
-                       font='serif', corners='slight', backdrop='grid', buttons='outline'),
+                       font='serif', corners='slight', backdrop='grid', buttons='outline',
+                       scene='ledger'),
     'contrast': _builtin('High contrast',
                          _palette('#ffffff', '#ffffff', '#000000', '#0033a0', '#333333', '#555555'),
                          _palette('#000000', '#000000', '#ffffff', '#ffd400', '#d0d0d0', '#8c8c8c'),

@@ -68,10 +68,13 @@ def test_themes_page(tmp_path: Path) -> None:
             page.goto(base + '/account/themes')
             page.wait_for_selector('.themecard[data-id=""][aria-pressed="true"]')
             shot('default')
+            assert page.locator('nav.sections a').count() == 5
             for name, t in looks.BUILTIN.items():
                 page.click('.themecard[data-id="%s"]' % name)
                 page.wait_for_selector('.themecard[data-id="%s"][aria-pressed="true"]' % name)
                 accent(t['light']['accent'])
+                page.wait_for_selector('#msg:has-text("%s is on.") a[href="/h/1"]' % t['name'])
+                assert page.locator('.scene').count() == (0 if t['scene'] == 'none' else 1), name
                 # the page really has the background, and the background style on top of it
                 rgb = 'rgb(%d, %d, %d)' % tuple(int(t['light']['background'][i:i + 2], 16) for i in (1, 3, 5))
                 assert page.evaluate('getComputedStyle(document.body).backgroundColor') == rgb, name
@@ -83,6 +86,44 @@ def test_themes_page(tmp_path: Path) -> None:
                     shot('home-' + name)
                     page.goto(base + '/account/themes')
 
+            # scenes: wide and narrow, day and night, always outside the content column
+            wide = page
+            for name in ('lagoon', 'forest', 'ledger', 'sunset'):
+                wide.click('.themecard[data-id="%s"]' % name)
+                wide.wait_for_selector('.themecard[data-id="%s"][aria-pressed="true"]' % name)
+                for w, h in ((1440, 900), (390, 844)):
+                    wide.set_viewport_size({'width': w, 'height': h})
+                    for scheme in ('light', 'dark'):
+                        wide.emulate_media(color_scheme=scheme)
+                        wide.goto(base + '/h/1/home')
+                        when = 'night' if scheme == 'dark' else 'day'
+                        wide.wait_for_selector('.scene[data-show="%s-%s"]' % (name, when), state='attached')
+                        wide.wait_for_load_state('networkidle')
+                        assert wide.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                        assert wide.locator('.scene[aria-hidden="true"]').count() == 1
+                        clicks = "getComputedStyle(document.querySelector('.scene')).pointerEvents"
+                        assert wide.evaluate(clicks) == 'none'
+                        running = "document.getAnimations().filter((a) => a.playState === 'running').length"
+                        assert wide.evaluate(running) > 0
+                        if shots:
+                            wide.screenshot(path='%s/scene-%s-%s-%d.png' % (shots, name, when, w), full_page=w < 500)
+                wide.emulate_media(color_scheme='light', reduced_motion='reduce')
+                assert wide.evaluate(running) == 0
+                wide.emulate_media(color_scheme='light', reduced_motion='no-preference')
+                wide.set_viewport_size({'width': 1440, 'height': 900})
+                wide.goto(base + '/account/themes')
+                wide.wait_for_selector('.themecard')
+            page.click('[data-motion-set="still"]')
+            page.wait_for_selector('.scene.still', state='attached')
+            assert page.evaluate(running) == 0
+            page.click('[data-motion-set="off"]')
+            page.wait_for_selector('.scene', state='detached')
+            page.click('[data-motion-set="moving"]')
+            page.wait_for_selector('.scene.wide', state='attached')
+            page.set_viewport_size({'width': 1000, 'height': 900})
+            page.click('.themecard[data-id="contrast"]')
+            page.wait_for_selector('.themecard[data-id="contrast"][aria-pressed="true"]')
+
             # the maker: changes show at once, Cancel puts everything back
             page.click('#themeNew')
             page.fill('#c-accent', '#7a1fa2')
@@ -93,7 +134,10 @@ def test_themes_page(tmp_path: Path) -> None:
             page.wait_for_selector('#tWarn li:has-text("links may be hard to read")')
             page.click('[data-mode="dark"]')
             accent(looks.BUILTIN['contrast']['dark']['accent'])
+            page.select_option('#t-scene', 'lagoon')
+            page.wait_for_selector('.scene[data-show="lagoon-night"]', state='attached')
             page.click('#tCancel')
+            page.wait_for_selector('.scene', state='detached')
             accent(looks.BUILTIN['contrast']['light']['accent'])
             assert not page.is_visible('#maker')
 

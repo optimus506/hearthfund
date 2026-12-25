@@ -25,7 +25,8 @@ like it.
   "corners": "round",
   "font": "system",
   "spacing": "cozy",
-  "backdrop": "plain"
+  "backdrop": "plain",
+  "scene": "forest"
 }
 ```
 
@@ -53,6 +54,10 @@ like it.
 | `font` | `system`, `rounded`, `wide`, `serif`, `mono` |
 | `spacing` | `cozy`, `compact` |
 | `backdrop` | `plain`, `gradient`, `dots`, `grid` |
+| `scene` | `none`, `lagoon`, `forest`, `ledger`, `sunset` |
+
+A scene is a drawing the app shows beside the page, by day with `light` and by night with `dark`: a fish tank, a
+forest with lightning bugs, handwriting, or a sunset sky. A file cannot bring its own.
 
 ## Easy to read
 

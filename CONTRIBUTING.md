@@ -98,6 +98,12 @@ into [DECISIONS.md](DECISIONS.md). Blocking findings
 Commit messages say what changed and why, in plain words. Do not commit `data/`, `.env`, private files or anything
 from `private_tests/`.
 
+## License
+
+The project is under the [GNU AGPL-3.0](LICENSE) (D-136). By sending a contribution you agree that it is released under
+the same license, and that you have the right to do so. New dependencies need a license that is compatible with it
+(MIT, BSD, Apache-2.0 and PSF are).
+
 ## Issues and security
 
 Issues and pull requests are public: never put real bank data, payees, amounts or screenshots of a real budget in

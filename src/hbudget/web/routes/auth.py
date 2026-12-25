@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from hbudget import demo, releasenotes
+from hbudget import SOURCE_URL, demo, releasenotes
 from hbudget.core import qr, totp
 from hbudget.db import repo, twofactor, users
 from hbudget.web.app import SETUP_HASH_KEY, SETUP_TOKEN_FILE
@@ -19,6 +19,7 @@ from hbudget.web.deps import (
     Conn,
     CurrentAuth,
     client_ip,
+    last_household,
     page_context,
     secure_cookies,
     session_token,
@@ -192,6 +193,12 @@ async def login_code(request: Request, conn: Conn, code: Annotated[str, Form(max
     _sign_in(request, conn, user.id, resp)
     resp.delete_cookie(TWO_FACTOR_COOKIE, path='/login')
     return resp
+
+
+@router.get('/about', response_class=HTMLResponse)
+def about_page(request: Request) -> Response:
+    """The license, and where the source code is (AGPL-3.0, section 13; D-136). Open to everyone who gets here."""
+    return _render(request, 'about.html', {'title': 'About Hearthfund', 'source_url': SOURCE_URL})
 
 
 @router.get('/logout', response_class=HTMLResponse)
@@ -485,7 +492,8 @@ def home(request: Request, conn: Conn) -> Response:
     auth = current_auth(request, conn)
     hh = repo.households_for_user(conn, auth.user.id)
     if hh:
-        return RedirectResponse('/h/%d' % hh[0][0].id, status_code=303)
+        last = last_household(request, conn, auth.user.id) or hh[0]
+        return RedirectResponse('/h/%d' % last[0].id, status_code=303)
     return RedirectResponse('/admin' if auth.user.is_admin else '/account', status_code=303)
 
 

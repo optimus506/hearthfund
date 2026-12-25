@@ -7,7 +7,7 @@ name = "hearthfund"
 dynamic = ["version"]   # from hbudget.__version__ (src/hbudget/__init__.py), the one place it is set
 description = "Self-hosted household budget: checkbook forecast, bill tracking and bank reconciliation."
 readme = "README.md"
-license = "MIT"
+license = "AGPL-3.0-only"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",

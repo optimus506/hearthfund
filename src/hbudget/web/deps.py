@@ -36,6 +36,7 @@ class NeedTwoFactor(Exception):
     answers 403. Only the set-up pages and signing out are open."""
 
 
+LAST_HOUSEHOLD_COOKIE = 'hb_last'      # the household this browser had open last: where Home leads (D-137)
 TWO_FACTOR_OPEN = ('/account/2fa', '/account/theme.css', '/logout')
 
 
@@ -183,6 +184,14 @@ def theme_of(conn: sqlite3.Connection, user: users.User) -> dict[str, Any] | Non
         return None
 
 
+def last_household(request: Request, conn: sqlite3.Connection, user_id: int) -> tuple[repo.Household, str] | None:
+    """The household this browser had open last, or the user's only one. The cookie is only a hint: it counts when the
+    user is still a member."""
+    mine = repo.households_for_user(conn, user_id)
+    want = request.cookies.get(LAST_HOUSEHOLD_COOKIE, '')
+    return next((x for x in mine if str(x[0].id) == want), mine[0] if len(mine) == 1 else None)
+
+
 def page_context(request: Request, conn: sqlite3.Connection, auth: Auth | None, **extra: Any) -> dict[str, Any]:
     hh = repo.households_for_user(conn, auth.user.id) if auth else []
     ctx: dict[str, Any] = {'request': request, 'user': auth.user if auth else None, 'csrf': auth.csrf if auth else '',
@@ -191,7 +200,20 @@ def page_context(request: Request, conn: sqlite3.Connection, auth: Auth | None, 
     if theme:
         ctx['theme_tag'] = looks.tag(theme)
         ctx['theme_colour'] = theme['light']['accent']
+        ctx['scene'] = theme['scene']
+        ctx['scene_js'] = theme['scene'] != 'none' and auth is not None and auth.user.scene_motion != 'off'
+    # pages about the person (Account, Themes, Admin) keep the sections of the household they came from; not while
+    # they must first choose a password or set up two-factor sign-in, when every other page sends them back
+    held = auth and (auth.user.must_change or (settings_of(request).require_2fa and not auth.user.two_factor))
+    if auth and not held:
+        last = last_household(request, conn, auth.user.id)
+        ctx['home'] = '/h/%d' % last[0].id if last else '/account' if hh else None
+        if last and 'household' not in extra:
+            from .routes.pages import outside_nav  # imported here: the pages module imports this one
+            ctx.update(household=last[0], role=last[1], nav=outside_nav())
     ctx.update(extra)
+    if ctx.get('household') and not held:
+        ctx['home'] = '/h/%d' % ctx['household'].id
     return ctx
 
 

@@ -213,4 +213,6 @@ there is only one household. More examples: [docs/DEPLOY.md](docs/DEPLOY.md#usin
 - [docs/DEPLOY.md](docs/DEPLOY.md): settings, data, ownership, remote access, arm64.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works inside.
 - [CONTRIBUTING.md](CONTRIBUTING.md): development, tests and reviews.
-- License: [MIT](LICENSE).
+- License: [GNU AGPL-3.0](LICENSE), © 2026 Hearthfund contributors. Use it, change it and host it freely; if you pass
+  on a changed version, or let others use one over a network, you must offer them its source code under the same
+  license. Versions up to 1.9.0 were released under the MIT license.
