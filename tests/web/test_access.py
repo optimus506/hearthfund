@@ -245,7 +245,12 @@ PUBLIC = {('GET', '/login'), ('POST', '/login'), ('GET', '/setup'), ('POST', '/s
 SIGNED_IN = {('GET', '/logout'), ('GET', '/account'), ('POST', '/account/password'), ('GET', '/switch'),
              ('GET', '/admin'), ('GET', '/h/{hid}'), ('GET', '/account/2fa'), ('POST', '/account/2fa/start'),
              ('POST', '/account/2fa/cancel'), ('POST', '/account/2fa/confirm'), ('POST', '/account/2fa/codes'),
-             ('POST', '/account/2fa/off'), ('GET', '/api/whats-new'), ('POST', '/api/whats-new/seen')}
+             ('POST', '/account/2fa/off'), ('GET', '/api/whats-new'), ('POST', '/api/whats-new/seen'),
+             # themes: each user's own (tests/web/test_themes.py)
+             ('GET', '/account/themes'), ('GET', '/account/theme.css'), ('GET', '/account/themes/guide'),
+             ('GET', '/account/themes/{theme_id}/theme.json'), ('GET', '/api/themes'), ('POST', '/api/themes'),
+             ('PUT', '/api/themes/current'), ('POST', '/api/themes/preview'), ('PUT', '/api/themes/{theme_id}'),
+             ('DELETE', '/api/themes/{theme_id}')}
 
 
 def test_every_route_is_in_a_known_table(app):

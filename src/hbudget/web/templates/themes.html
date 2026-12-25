@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card" aria-labelledby="h-pick">
+  <h2 id="h-pick">Choose a theme</h2>
+  <p class="muted small">Only you see it, on every device you sign in on. Each theme has a light and a dark version; "Switch light or dark" in your menu picks between them. Nothing about the budget changes.</p>
+  <div class="themes" id="themeList"><div class="empty">Loading…</div></div>
+  <div class="row-actions"><button class="btn" type="button" id="themeNew">Make your own</button></div>
+</section>
+<section class="card" id="maker" aria-labelledby="h-make" hidden>
+  <h2 id="h-make" tabindex="-1">Make your own</h2>
+  <p class="muted small">This page shows your changes as you make them. They are kept only when you save.</p>
+  <form id="makeForm">
+    <div class="form">
+      <div class="field"><label for="tName">Name</label><input id="tName" maxlength="{{ max_name }}" autocomplete="off" required></div>
+      <div class="field"><label for="tBase">Start from</label><select id="tBase"></select></div>
+      {% for key, label, values in options %}<div class="field"><label for="t-{{ key }}">{{ label }}</label><select id="t-{{ key }}" data-option="{{ key }}">
+        {% for v, text in values %}<option value="{{ v }}">{{ text }}</option>{% endfor %}</select></div>
+      {% endfor %}
+    </div>
+    <h3 id="h-col">Colours</h3>
+    <div class="row-actions"><div class="seg" role="group" aria-label="Version to change">
+      <button type="button" data-mode="light" aria-pressed="true">Light version</button><button type="button" data-mode="dark" aria-pressed="false">Dark version</button></div></div>
+    <div class="palette">
+      {% for key, label in colours %}<div class="field"><label for="c-{{ key }}">{{ label }}</label><input id="c-{{ key }}" type="color" data-colour="{{ key }}"></div>
+      {% endfor %}
+    </div>
+    <p class="muted small">The shades in between are worked out for you. Green, amber and red, and the autopay and manual colours, keep their meaning in every theme.</p>
+    <ul class="msg err" id="tWarn" role="status" hidden></ul>
+    <div class="row-actions"><button class="btn primary" type="submit">Save and use</button><button class="btn" type="button" id="tCancel">Cancel</button></div>
+  </form>
+  <h3>How it looks</h3>
+  <div class="alert"><span class="tag">Soon</span><span>Electric is due in 3 days.</span></div>
+  <div class="group">
+    <div class="ghead"><span class="who">Friday payday</span><span class="num">$1,240.00</span></div>
+    <div class="bill" data-status="autopay"><span class="stripe"></span><span class="what"><span class="name">Rent</span><span class="meta">Due Monday</span></span><span class="right"><span class="pill s-autopay">Autopay</span></span></div>
+    <div class="bill" data-status="manual"><span class="stripe"></span><span class="what"><span class="name">Water</span><span class="meta">Due Tuesday · <a href="#maker">a link</a></span></span><span class="right"><span class="pill s-manual">Manual</span></span></div>
+  </div>
+  <div class="row-actions"><span class="chip good">On track</span><span class="chip warn">Low</span><span class="chip bad">Overdue</span></div>
+</section>
+<section class="card" aria-labelledby="h-share">
+  <h2 id="h-share">Share a theme</h2>
+  <p class="muted small">A theme is a small file with colours and choices, no code and nothing about you or your budget. "Download" under a theme gives you the file. An AI assistant can write one too: give it <a href="/account/themes/guide" target="_blank" rel="noopener">these instructions</a> and paste its answer below.</p>
+  <form class="form" id="importForm">
+    <div class="field"><label for="themeFile">Theme file</label><input id="themeFile" type="file" accept=".json,application/json"></div>
+    <div class="field wide"><label for="themeText">Or paste a theme</label><textarea id="themeText" spellcheck="false" maxlength="8192"></textarea></div>
+    <div class="field"><button class="btn" type="submit">Look at it</button></div>
+  </form>
+</section>
+<section class="themereset" aria-label="Reset">
+  <span>Hard to read? This box always keeps the same colours.</span>
+  <button class="btn" type="button" id="themeReset">Reset to default</button>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ static }}/js/themes.js"></script>{% endblock %}

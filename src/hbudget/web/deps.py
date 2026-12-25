@@ -10,8 +10,9 @@ from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, Response
 
-from hbudget.db import connection, repo, users
+from hbudget.db import connection, repo, themes, users
 
+from . import theme as looks
 from .config import Settings
 from .security import SECURE_SESSION_COOKIE, SESSION_COOKIE
 
@@ -35,7 +36,7 @@ class NeedTwoFactor(Exception):
     answers 403. Only the set-up pages and signing out are open."""
 
 
-TWO_FACTOR_OPEN = ('/account/2fa', '/logout')
+TWO_FACTOR_OPEN = ('/account/2fa', '/account/theme.css', '/logout')
 
 
 class NeedPasswordChange(Exception):
@@ -169,10 +170,27 @@ def secure_cookies(request: Request) -> bool:
     return mode == 'true' or (mode == 'auto' and is_https(request))
 
 
+def theme_of(conn: sqlite3.Connection, user: users.User) -> dict[str, Any] | None:
+    """The theme this user has chosen (D-135); None is the app's own look, also when the stored one cannot be used."""
+    if not user.theme:
+        return None
+    if not user.theme.startswith('my:'):
+        return looks.BUILTIN.get(user.theme)
+    doc = themes.get(conn, user.id, int(user.theme[3:]))
+    try:
+        return looks.clean(doc) if doc is not None else None
+    except looks.ThemeError:
+        return None
+
+
 def page_context(request: Request, conn: sqlite3.Connection, auth: Auth | None, **extra: Any) -> dict[str, Any]:
     hh = repo.households_for_user(conn, auth.user.id) if auth else []
     ctx: dict[str, Any] = {'request': request, 'user': auth.user if auth else None, 'csrf': auth.csrf if auth else '',
                            'households': [h for h, _ in hh], 'version': request.app.state.version}
+    theme = theme_of(conn, auth.user) if auth else None
+    if theme:
+        ctx['theme_tag'] = looks.tag(theme)
+        ctx['theme_colour'] = theme['light']['accent']
     ctx.update(extra)
     return ctx
 
