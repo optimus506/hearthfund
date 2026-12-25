@@ -6,10 +6,11 @@
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}{{ title }}{% endblock %} · Hearthfund</title>
 <link rel="stylesheet" href="{{ static }}/css/app.css">
-<link rel="icon" href="{{ static }}/icon.svg" type="image/svg+xml">
+{% if theme_tag %}<link rel="stylesheet" href="/account/theme.css?v={{ theme_tag }}">
+{% endif %}<link rel="icon" href="{{ static }}/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="{{ static }}/apple-touch-icon.png">
 <link rel="manifest" href="{{ static }}/manifest.webmanifest">
-<meta name="theme-color" content="#36609c">
+<meta name="theme-color" content="{{ theme_colour or '#36609c' }}">
 <meta name="apple-mobile-web-app-title" content="Budget">
 </head>
 {%- macro icon(name) -%}
@@ -40,6 +41,7 @@
           <hr>
           {% endif %}
           <a href="/account">Account</a>
+          <a href="/account/themes">Themes</a>
           {% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
           <button type="button" id="theme">Switch light or dark</button>
           <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button type="submit">Sign out</button></form>

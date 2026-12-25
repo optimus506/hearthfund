@@ -18,6 +18,10 @@
   <p>{% if two_factor %}<span class="chip good">On</span> Signing in asks for a code from your authenticator app.{% else %}<span class="chip">Off</span> Add a code from your phone to your password.{% endif %}
   <a class="btn" href="/account/2fa">{% if two_factor %}Manage{% else %}Set up{% endif %}</a></p>
 </section>
+<section class="card" aria-labelledby="h-look">
+  <h2 id="h-look">Themes</h2>
+  <p>Colours, buttons and background, just for you. <a class="btn" href="/account/themes">Choose a theme</a></p>
+</section>
 <section class="card"><h2>Households</h2>
   {% if households %}<div class="list">{% for h in households %}<div class="item"><a href="/h/{{ h.id }}/bills">{{ h.name }}</a><span class="muted small">{{ h.role }}</span></div>{% endfor %}</div>
   {% else %}<p class="muted">You are not a member of any household yet. Ask the owner or the admin to add you.</p>{% endif %}

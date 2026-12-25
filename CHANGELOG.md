@@ -9,6 +9,15 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-25
+
+### Added
+- **Themes.** Account > Themes has five new looks next to the app's own, each with a light and a dark version. "Make your
+  own" changes the colours, buttons, corners, font, spacing and background while you watch, and warns when something
+  would be hard to read. A theme can be downloaded and loaded as a small file, and there are instructions to give an AI
+  assistant that writes one. Each person chooses for themselves; the budget and its figures are not touched, and the
+  green, amber and red keep their meaning in every theme (D-135).
+
 ## 1.8.0 - 2026-12-24
 
 ### Added

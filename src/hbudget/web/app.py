@@ -260,10 +260,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.stop = stop
     threading.Thread(target=_housekeeping, args=(settings, stop), daemon=True, name='hbudget-housekeeping').start()
 
-    from .routes import api_access, api_admin, api_household, api_reconcile, api_v1, auth, mcp, pages
+    from .routes import api_access, api_admin, api_household, api_reconcile, api_v1, auth, mcp, pages, themes
     app.state.api_rate = api_v1.RateLimiter(*api_v1.RATE_LIMIT)
     for r in (auth.router, pages.router, api_household.router, api_reconcile.router, api_admin.router,
-              api_access.router, api_v1.router, mcp.router):
+              api_access.router, api_v1.router, mcp.router, themes.router):
         app.include_router(r)
     # the optional Plaid connection (docs/PLAID.md): off by default, and then nothing of it is loaded
     app.state.templates.env.globals['plaid_on'] = settings.plaid != 'off'

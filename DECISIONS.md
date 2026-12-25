@@ -1688,3 +1688,15 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** a mark on each item: a transfer is one round sum, seldom the items' exact total. Taking the money
   out of the forecast's bucket: the balance comes from the bank file, which has not seen the transfer yet, so it would
   look higher than it is. Refusing to undo a reconciliation when the mark changed: it is only a mark.
+
+## D-135 Themes are data, chosen per person (2026-12-25)
+- **Decision:** A theme is a JSON object of six colours for light, six for dark, and five named options (buttons, corners,
+  font, spacing, background style). `web/theme.py` checks it, works out the other shades and writes the CSS variables;
+  `/account/theme.css` serves them after `app.css`. The choice and a person's own themes belong to the user, not the
+  household. The live preview, the import and saving all go through the same server code. Status colours are not part
+  of a theme: they keep their hue and only get lighter or darker until they can be read. Text under 3 to 1 is refused,
+  under 4.5 to 1 warned about, and the reset box has fixed colours.
+- **Why:** the user wanted other looks and an easy way to make one, without touching the budget. With no CSS in a theme,
+  a file from someone else cannot run code, load anything from outside or hide parts of a page.
+- **Alternatives:** custom CSS: far more freedom, but it breaks on upgrades and is not safe to share. Pictures and video as
+  backgrounds: uploads to check and store, for little gain. A theme per household: tastes differ inside one.

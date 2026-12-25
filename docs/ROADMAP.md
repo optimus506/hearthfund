@@ -141,6 +141,7 @@ In rough order. Open an issue to argue for a different one.
 - [ ] **Sign-in with passkeys**
 - [x] **Bill-due reminders** by phone notification, e-mail or Discord (off by default: the app makes no outbound
       calls; D-131)
+- [x] **Themes**: built-in looks, a maker with a live preview, and theme files to share (D-135)
 
 ## Not carried over from the earlier dashboard
 
