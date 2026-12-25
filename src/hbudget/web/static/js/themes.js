@@ -5,9 +5,10 @@ import { $, api, arm, busy, el, say, submitter, svg } from './api.js';
 const call = (method, path, body) => api(method, '/api/themes' + path, body, { absolute: true });
 const form = $('makeForm');
 const colours = [...form.querySelectorAll('[data-colour]')], options = [...form.querySelectorAll('[data-option]')];
+const motions = [...document.querySelectorAll('[data-motion-set]')];
 const sheet = new CSSStyleSheet();     // the preview (the content policy allows no inline styles)
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-let state = null, draft = null, editing = null, mode = 'light', turn = 0, timer = null, shown;
+let state = null, draft = null, editing = null, mode = 'light', turn = 0, timer = null, shown, scene;
 
 const isDark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
 const all = () => [...state.builtin, ...state.mine];
@@ -48,6 +49,7 @@ function card(t) {
 
 function show(d) {
   state = d;
+  for (const b of motions) b.setAttribute('aria-pressed', String(b.dataset.motionSet === d.motion));
   $('themeList').replaceChildren(...all().map(card));
   $('tBase').replaceChildren(el('option', { value: '-', text: 'Keep these colours' }), ...all().map((t) => el('option', { value: t.id, text: t.doc.name })));
 }
@@ -55,7 +57,11 @@ async function load() { try { show(await call('GET', '')); } catch (e) { say($('
 
 // the page is loaded again after a choice, so that everything (charts, the phone's title bar) takes the new look
 async function choose(id, name) {
-  try { await call('PUT', '/current', { theme: id }); location.reload(); } catch (e) { say($('msg'), name + ': ' + e.message, 'err'); }
+  try {
+    await call('PUT', '/current', { theme: id });
+    try { sessionStorage.setItem('hb.themeOn', all().find((t) => t.id === id).doc.name); } catch { /* storage off */ }
+    location.reload();
+  } catch (e) { say($('msg'), name + ': ' + e.message, 'err'); }
 }
 $('themeReset').addEventListener('click', () => choose('', 'Reset'));
 
@@ -70,20 +76,20 @@ function warn(list) {
   $('tWarn').hidden = !list.length;
   $('tWarn').replaceChildren(...list.map((text) => el('li', { text })));
 }
-function look(css) { sheet.replaceSync(css); window.dispatchEvent(new Event('themechange')); }
+function look(css, name) { sheet.replaceSync(css); document.body.dataset.scene = name; window.dispatchEvent(new Event('themechange')); }
 
 async function preview() {
   const mineTurn = ++turn;
   try {
     const d = await call('POST', '/preview', { doc: { ...draft, name: draft.name.trim() || 'Theme' } });
     if (mineTurn !== turn || !draft) return;       // a newer change is on its way, or the maker was closed
-    look(d.css); warn(d.warnings);
+    look(d.css, d.doc.scene); warn(d.warnings);
   } catch (e) { if (mineTurn === turn && draft) warn([e.message]); }
 }
 function later() { clearTimeout(timer); timer = setTimeout(preview, 120); }
 
 function open(doc, id) {
-  if (!draft) shown = document.documentElement.dataset.theme;     // Cancel goes back to it
+  if (!draft) { shown = document.documentElement.dataset.theme; scene = document.body.dataset.scene; }     // Cancel goes back to it
   draft = copy(doc); editing = id || null; mode = isDark() ? 'dark' : 'light';
   $('h-make').textContent = id ? 'Edit ' + doc.name : 'Make your own';
   $('tBase').value = '-';
@@ -93,7 +99,7 @@ function open(doc, id) {
 function close() {
   clearTimeout(timer); turn++; draft = null; $('maker').hidden = true; warn([]);
   if (shown) document.documentElement.dataset.theme = shown; else delete document.documentElement.dataset.theme;
-  look('');
+  look('', scene);
 }
 
 $('themeNew').addEventListener('click', () => {
@@ -118,7 +124,9 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   clearTimeout(timer);
   try {
+    const name = draft.name;
     await busy(submitter(e), () => (editing ? call('PUT', '/' + editing.slice(3), { doc: draft }) : call('POST', '', { doc: draft })));
+    try { sessionStorage.setItem('hb.themeOn', name); } catch { /* storage off */ }
     location.reload();
   } catch (err) { say(form, err.message, 'err'); }
 });
@@ -139,5 +147,22 @@ $('importForm').addEventListener('submit', async (e) => {
     open(d.doc);
   } catch (err) { say(e.target, err.message, 'err'); }
 });
+
+for (const b of motions) b.addEventListener('click', async () => {
+  try {
+    show(await call('PUT', '/motion', { motion: b.dataset.motionSet }));
+    document.body.dataset.motion = b.dataset.motionSet; window.dispatchEvent(new Event('themechange'));
+  } catch (e) { say($('msg'), e.message, 'err'); }
+});
+
+// after a choice (the page was loaded again): say that it worked, and where to go next
+try {
+  const name = sessionStorage.getItem('hb.themeOn'), home = $('homeLink');
+  sessionStorage.removeItem('hb.themeOn');
+  if (name) {
+    say($('msg'), name + ' is on. ', 'ok');
+    if (home) $('msg').append(el('a', { href: home.getAttribute('href'), text: 'Go to Home' }));
+  }
+} catch { /* storage off */ }
 
 load();

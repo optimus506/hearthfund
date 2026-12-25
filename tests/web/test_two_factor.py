@@ -37,7 +37,7 @@ def enrol(c: Client, tmp: Path, username: str = 'admin') -> tuple[str, list[str]
     r = post(c, '/account/2fa/start', password=PASSWORD)
     assert r.status_code == 200, r.text[:300]
     shown = re.search(r'id="totpKey">([A-Z2-7 ]+)<', r.text)
-    assert shown and '<svg ' in r.text and 'otpauth://totp/' in r.text
+    assert shown and 'class="qr"><svg ' in r.text and 'otpauth://totp/' in r.text
     secret = shown.group(1).replace(' ', '')
     r = post(c, '/account/2fa/confirm', code=code(tmp, secret, username))
     assert r.status_code == 200 and 'Two-factor sign-in is on' in r.text
@@ -112,7 +112,7 @@ def test_a_borrowed_session_cannot_take_over_a_set_up_in_progress(admin, app, tm
     secret = re.search(r'id="totpKey">([A-Z2-7 ]+)<', r.text).group(1).replace(' ', '')  # type: ignore[union-attr]
     thief = login(app, 'admin')
     seen = thief.get('/account/2fa').text
-    assert 'totpKey' not in seen and 'otpauth://' not in seen and '<svg ' not in seen and secret[:8] not in seen
+    assert 'totpKey' not in seen and 'otpauth://' not in seen and 'class="qr"' not in seen and secret[:8] not in seen
     r = post(thief, '/account/2fa/confirm', code=code(tmp_path, secret))
     assert r.status_code == 400 and 'run out' in r.text
     assert 'Off' in admin.get('/account').text
@@ -141,7 +141,7 @@ def test_odd_input_is_wrong_not_an_error(admin, app, tmp_path) -> None:  # type:
     add_user(tmp_path, admin.hid, name, 'viewer')
     u = login(app, name)
     r = post(u, '/account/2fa/start', password=PASSWORD)
-    assert r.status_code == 200 and 'totpKey' in r.text and '<svg ' not in r.text and 'by hand' in r.text
+    assert r.status_code == 200 and 'totpKey' in r.text and 'class="qr"' not in r.text and 'by hand' in r.text
     shown = re.search(r'id="totpKey">([A-Z2-7 ]+)<', r.text).group(1).replace(' ', '')  # type: ignore[union-attr]
     assert post(u, '/account/2fa/confirm', code=code(tmp_path, shown, name)).status_code == 200
 

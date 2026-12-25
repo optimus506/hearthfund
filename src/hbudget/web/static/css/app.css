@@ -316,7 +316,7 @@ td .promo { display: block; white-space: normal; max-width: 14em; margin-left: a
 .pre { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem;
   background: var(--bg); padding: 10px; border-radius: var(--radius-m); overflow-x: auto; }
 details summary { cursor: pointer; color: var(--accent); }
-.foot { font-size: .8rem; color: var(--ink-3); }
+.foot { font-size: .8rem; color: var(--ink-3); } .foot a { color: inherit; }
 #brand { user-select: none; -webkit-user-select: none; }
 .sheet.egg { width: min(700px, calc(100vw - 32px)); }
 .sheet.egg canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: var(--radius-m); touch-action: none; }
@@ -525,3 +525,49 @@ pre.codes { font: 600 1.05rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas,
 .palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .palette input[type="color"] { height: 40px; padding: 3px; cursor: pointer; }
 #themeText { min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; }
+.eyebrow a { color: inherit; text-decoration: none; } .eyebrow a:hover, .eyebrow a:focus-visible { text-decoration: underline; }
+/* scenes (scene.js, D-137). Wide screens: fixed behind the page and cut out where the content column is, so nothing
+   moves behind text. Narrow ones: a strip after the footer. Only transform and opacity are animated. */
+.scene { overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; contain: strict; }
+.scene.wide { position: fixed; inset: 0; z-index: -1; }
+.scene.wide.cut { -webkit-mask-image: linear-gradient(90deg, #000 calc(50% - 490px), transparent calc(50% - 460px), transparent calc(50% + 460px), #000 calc(50% + 490px));
+  mask-image: linear-gradient(90deg, #000 calc(50% - 490px), transparent calc(50% - 460px), transparent calc(50% + 460px), #000 calc(50% + 490px)); }
+.scene.strip-end { position: relative; height: 150px; border-radius: var(--radius); }
+.scene svg { display: block; overflow: visible; }
+.scene .side { position: absolute; top: 0; bottom: 0; left: 0; right: 0; overflow: hidden; }
+.scene.wide .side { width: calc(50% - 460px); } .scene.wide .side.r { left: auto; }
+.scene .at { position: absolute; }
+.scene .lane { position: absolute; left: 0; right: 0; animation: sc-across 60s linear infinite; }
+.scene .lane.back { animation-name: sc-back; }
+.scene .rise { position: absolute; top: 0; bottom: 0; animation: sc-rise 14s linear infinite; }
+.scene .rise > * { position: absolute; bottom: 0; }
+.scene .fall { position: absolute; top: 0; bottom: 0; animation: sc-fall 18s linear infinite; }
+.scene .bob { animation: sc-bob 4s ease-in-out infinite alternate; }
+.scene .sway { transform-origin: 50% 100%; animation: sc-sway 7s ease-in-out infinite alternate; }
+.scene .sway.gentle { animation-name: sc-sway-gentle; }
+.scene .turn { animation: sc-turn 6s ease-in-out infinite alternate; }
+.scene .flap { transform-box: fill-box; transform-origin: 50% 50%; animation: sc-flap .5s ease-in-out infinite alternate; }
+.scene .tail { transform-box: fill-box; transform-origin: 100% 50%; animation: sc-tail .7s ease-in-out infinite alternate; }
+.scene .glow { animation: sc-glow 5s ease-in-out infinite; } .scene .wander { animation: sc-wander 13s ease-in-out infinite alternate; }
+.scene .soft { animation: sc-soft 9s ease-in-out infinite alternate; }
+.scene .write { overflow: hidden; animation: sc-write 16s linear infinite; } .scene .write > * { animation: sc-unwrite 16s linear infinite; }
+.scene .ray { position: absolute; top: -10%; height: 90%; width: 60px; transform: skewX(-14deg); background: linear-gradient(rgb(255 255 255 / .75), transparent); }
+.scene .hand { fill: var(--ink-3); font-family: "Segoe Script", "Bradley Hand", "Snell Roundhand", "Dancing Script", "Comic Sans MS", cursive; font-style: italic; }
+.scene.still, .scene.still * { animation-play-state: paused !important; }
+@keyframes sc-across { from { transform: translateX(-14%); } to { transform: translateX(104%); } }
+@keyframes sc-back { from { transform: translateX(104%); } to { transform: translateX(-14%); } }
+@keyframes sc-rise { from { transform: translateY(5%); opacity: 0; } 12% { opacity: .9; } 85% { opacity: .9; } to { transform: translateY(-100%); opacity: 0; } }
+@keyframes sc-fall { from { transform: translateY(-8%); } to { transform: translateY(104%); } }
+@keyframes sc-bob { from { transform: translateY(-7px); } to { transform: translateY(7px); } }
+@keyframes sc-sway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes sc-sway-gentle { from { transform: rotate(-.8deg); } to { transform: rotate(.8deg); } }
+@keyframes sc-turn { from { transform: translateX(-16px) rotate(-50deg); } to { transform: translateX(16px) rotate(60deg); } }
+@keyframes sc-flap { from { transform: scaleX(1); } to { transform: scaleX(.35); } }
+@keyframes sc-tail { from { transform: scaleX(1); } to { transform: scaleX(.6); } }
+@keyframes sc-glow { 0%, 100% { opacity: .08; } 50% { opacity: 1; } }
+@keyframes sc-wander { from { transform: translate(0, 0); } 35% { transform: translate(26px, -34px); } 70% { transform: translate(-18px, -12px); } to { transform: translate(14px, 24px); } }
+@keyframes sc-soft { from { opacity: .35; } to { opacity: .8; } }
+@keyframes sc-write { 0%, 4% { transform: translateX(-100%); } 45%, 100% { transform: translateX(0); } }
+@keyframes sc-unwrite { 0%, 4% { transform: translateX(100%); } 45%, 100% { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .scene, .scene * { animation-play-state: paused !important; } }
+@media print { .scene { display: none; } }

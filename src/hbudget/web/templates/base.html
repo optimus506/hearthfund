@@ -22,12 +22,12 @@
 {%- else %}<path d="M5 12h.01M12 12h.01M19 12h.01"/>{% endif -%}
 </svg>
 {%- endmacro %}
-<body{% if household %} class="has-nav"{% endif %}{% if user and not user.must_change and user.seen_version != version %} data-whats-new="1"{% endif %}>
+<body{% if household %} class="has-nav"{% endif %}{% if user and not user.must_change and user.seen_version != version %} data-whats-new="1"{% endif %}{% if scene_js %} data-scene="{{ scene or 'none' }}" data-motion="{{ user.scene_motion }}"{% endif %}>
 <a class="skip" href="#main">Skip to content</a>
 <div class="wrap">
   <header class="top">
     <div>
-      <div class="eyebrow">{% if household %}{{ household.name }}{% else %}Hearthfund{% endif %}</div>
+      <div class="eyebrow">{% if home %}<a href="{{ home }}" id="homeLink">{% endif %}{% if household %}{{ household.name }}{% else %}Hearthfund{% endif %}{% if home %}</a>{% endif %}</div>
       <h1>{{ title }}</h1>
     </div>
     <div class="who">
@@ -35,6 +35,7 @@
       <details class="menu">
         <summary class="btn"><span>{{ user.username }}</span>{% if role %}<span class="muted small"> · {{ role }}</span>{% endif %}</summary>
         <div class="menu-body">
+          {% if home %}<a href="{{ home }}">Home</a>{% endif %}
           {% if households and households|length > 1 %}
           <p class="eyebrow">Households</p>
           {% for h in households %}<a href="/h/{{ h.id }}"{% if household and h.id == household.id %} aria-current="true"{% endif %}>{{ h.name }}</a>{% endfor %}
@@ -56,7 +57,7 @@
   <nav class="sections" aria-label="Sections">
     {% for s in nav.sections %}<a href="/h/{{ household.id }}/{{ s.href }}" data-s="{{ s.key }}"{% if s.current %} aria-current="page"{% endif %}>{{ icon(s.key) }}<span>{{ s.label }}</span></a>{% endfor %}
   </nav>
-  <div class="tabrow">
+  {% if tab %}<div class="tabrow">
     {% if nav.sub %}
     <div class="tabwrap">
     <nav class="tabs" id="subtabs" aria-label="{{ nav.sections | selectattr('current') | map(attribute='label') | first }} pages">
@@ -66,7 +67,7 @@
     </div>
     {% endif %}
     <form class="pagesearch" role="search" hidden><input id="pageSearch" type="search" maxlength="60" autocomplete="off" placeholder="Search this page" aria-label="Search this page"></form>
-  </div>
+  </div>{% endif %}
   {% if strip %}<p class="strip slim small" id="strip" aria-label="Summary"></p>
   <p class="alertlink small" id="alertlink" hidden></p>{% endif %}
   {% endif %}
@@ -74,13 +75,14 @@
   <main id="main" class="main">
   {% block content %}{% endblock %}
   </main>
-  <p class="foot"><span id="brand">Hearthfund</span> {% if user %}<button type="button" class="linkbtn" id="whatsNewLink" title="What's new" aria-label="{{ version }}, what's new">{{ version }}</button>{% else %}{{ version }}{% endif %} · runs on your own server{% if plaid_on or not reminders_on %}; {% else %}.{% endif %}{% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% elif not reminders_on %}nothing leaves it.{% endif %}{% if reminders_on %} Bill reminders go out to the places members add.{% endif %}</p>
+  <p class="foot"><span id="brand">Hearthfund</span> {% if user %}<button type="button" class="linkbtn" id="whatsNewLink" title="What's new" aria-label="{{ version }}, what's new">{{ version }}</button>{% else %}{{ version }}{% endif %} · runs on your own server{% if plaid_on or not reminders_on %}; {% else %}.{% endif %}{% if plaid_on %}with the bank connection turned on, it also fetches transactions from Plaid.{% elif not reminders_on %}nothing leaves it.{% endif %}{% if reminders_on %} Bill reminders go out to the places members add.{% endif %}<br>© 2026 Hearthfund contributors · <a href="/about">About and source code</a></p>
 </div>
 <script type="application/json" id="page-data">{{ page_data|tojson }}</script>
 <script type="module" src="{{ static }}/js/api.js"></script>
 <script type="module" src="{{ static }}/js/egg.js"></script>
 {% if user %}<script type="module" src="{{ static }}/js/whatsnew.js"></script>{% endif %}
-{% if household %}<script type="module" src="{{ static }}/js/search.js"></script>
+{% if scene_js %}<script type="module" src="{{ static }}/js/scene.js"></script>{% endif %}
+{% if household and tab %}<script type="module" src="{{ static }}/js/search.js"></script>
 <script type="module" src="{{ static }}/js/tabs.js"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>

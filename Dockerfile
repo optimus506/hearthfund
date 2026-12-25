@@ -29,7 +29,8 @@ FROM ${PYTHON_IMAGE} AS runtime
 ARG VERSION=dev   # release images carry the version in their labels (set by the release workflow)
 LABEL org.opencontainers.image.title="hearthfund" \
       org.opencontainers.image.description="Self-hosted household budget: checkbook forecast, bill tracking and bank reconciliation" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/optimus506/hearthfund" \
       org.opencontainers.image.version="${VERSION}"
 # - the app user (fixed uid/gid 10001) and the data folder
 # - no setuid/setgid programs

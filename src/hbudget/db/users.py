@@ -55,6 +55,7 @@ class User:
     must_change: bool = False     # the password is temporary: an admin set or generated it (D-117)
     seen_version: str | None = None   # the release whose notes the user has seen (D-122)
     theme: str | None = None          # None: the app's own look; a built-in theme's id; or 'my:<id>' (D-135)
+    scene_motion: str = 'moving'      # the scene behind a theme: moving, still or off (D-137)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +149,7 @@ def _user(row: sqlite3.Row | None) -> User | None:
         return None
     return User(row['id'], row['username'], bool(row['is_admin']), bool(row['disabled']), row['created_at'],
                 row['password_changed_at'], row['totp_enabled_at'] is not None, bool(row['must_change_password']),
-                row['seen_version'], row['theme'])
+                row['seen_version'], row['theme'], row['scene_motion'])
 
 
 def set_seen_version(conn: sqlite3.Connection, user_id: int, version: str) -> None:

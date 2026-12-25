@@ -177,6 +177,33 @@ def test_themes_are_private_to_each_user(app, admin: Client, tmp_path: Path) -> 
     assert call(admin, 'GET', '').json()['current'] == tid
 
 
+def test_scenes_and_how_much_they_move(admin: Client) -> None:
+    bills = '/h/%d/bills' % admin.hid
+    assert 'scene.js' not in admin.get(bills).text                       # the app's own look has none
+    call(admin, 'PUT', '/current', {'theme': 'lagoon'})
+    assert 'data-scene="lagoon" data-motion="moving"' in admin.get(bills).text
+    assert call(admin, 'PUT', '/motion', {'motion': 'still'}).json()['motion'] == 'still'
+    page = admin.get(bills).text
+    assert 'data-motion="still"' in page and 'scene.js' in page
+    call(admin, 'PUT', '/motion', {'motion': 'off'})
+    assert 'scene.js' not in admin.get(bills).text
+    assert 'scene.js' in admin.get('/account/themes').text               # the maker's preview needs it
+    assert call(admin, 'PUT', '/motion', {'motion': 'fast'}).status_code == 400
+    call(admin, 'PUT', '/motion', {'motion': 'moving'})
+    call(admin, 'PUT', '/current', {'theme': 'contrast'})
+    assert 'scene.js' not in admin.get(bills).text
+    old = make()
+    del old['scene']                                                     # a file from 1.9.0
+    assert looks.clean(old)['scene'] == 'none'
+
+
+def test_every_scene_is_drawn() -> None:
+    js = (ROOT / 'src/hbudget/web/static/js/scene.js').read_text()
+    m = re.search(r'const SCENES = \{([^}]*)\}', js)
+    assert m and {'none', *m.group(1).replace(' ', '').split(',')} == set(looks.OPTIONS['scene'])
+    assert 'prefers-reduced-motion: reduce) { .scene' in CSS and '@media print { .scene' in CSS
+
+
 def test_there_is_a_limit(admin: Client, monkeypatch: pytest.MonkeyPatch) -> None:
     from hbudget.db import themes
     monkeypatch.setattr(themes, 'MAX_THEMES', 1)

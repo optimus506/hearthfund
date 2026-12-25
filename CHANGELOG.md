@@ -9,6 +9,21 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+### Added
+- **Scenes for the themes.** Lagoon is a fish tank, Forest has trees with butterflies by day and lightning bugs by night,
+  Ledger paper has handwriting in the margins, and Sunset has a low sun and slow clouds, or a night sky. They stay beside the
+  page, never behind the figures; on a phone they are a strip at the end of the page. On the Themes page, choose
+  Moving, Still or Off. "Make your own" can use them too (D-137).
+
+### Changed
+- **The license is now the GNU AGPL-3.0** instead of MIT. Nothing changes for a household that runs Hearthfund. Anyone who
+  passes on a changed version, or lets others use one over a network, has to offer them its source code under the same
+  license. Versions up to 1.9.0 stay under MIT. The footer has a new About page with the license and the source (D-136).
+
+### Fixed
+- **The Themes, Account and Admin pages lead back to the budget.** They now show the same sections as every other page, the
+  menu has a Home entry, and the name at the top is a link. After you pick a theme, a message says it is on.
+
 ## 1.9.0 - 2026-12-25
 
 ### Added

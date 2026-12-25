@@ -353,9 +353,11 @@ def file_text(p: Path) -> str:
 def scan_repo(sc: Scanner) -> None:
     for p in repo_files():
         rel = str(p.relative_to(ROOT))
-        # the MIT licence text uses ordinary words that some brands also use; names and numbers are still checked
+        # LICENSE is the standard text, word for word (tests/web/test_about.py checks its hash): ordinary words in it
+        # that are also names in the private files are not findings; numbers are still checked
         public = rel.endswith(PUBLIC_LISTS)
-        sc.scan(rel, file_text(p), review=rel != 'LICENSE' and not public, names=not public)
+        sc.scan(rel, file_text(p), review=rel != 'LICENSE' and not public,
+                names=rel != 'LICENSE' and not public)
 
 
 def scan_history(sc: Scanner) -> None:
@@ -371,7 +373,7 @@ def scan_history(sc: Scanner) -> None:
             part = licence if path == 'LICENSE' else public if path.endswith(PUBLIC_LISTS) else main
         part.append(line)
     sc.scan('git-history', '\n'.join(main))
-    sc.scan('git-history:LICENSE', '\n'.join(licence), review=False)
+    sc.scan('git-history:LICENSE', '\n'.join(licence), review=False, names=False)
     sc.scan('git-history:public-lists', '\n'.join(public), review=False, names=False)
 
 

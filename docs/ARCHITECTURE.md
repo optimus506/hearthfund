@@ -665,7 +665,7 @@ Pass 2, deferred txns in order (rows are reserved as proposals are made, so prop
   puts the credit back as it was, and is refused when a charge has used it since.
 - Themes (D-135): `users.theme` and `user_themes` (migration 0034), `web/theme.py` (checking, shades, stylesheet),
   `routes/themes.py`. New CSS uses the variables at the top of `app.css`, so that themes reach it. The core never
-  sees a theme.
+  sees a theme. Scenes (D-137): `static/js/scene.js` draws the one a theme names; `users.scene_motion` (migration 0035).
 - "Transfer sent" (D-134): `Account.transfer_sent` and `transfer_sent_on` (migration 0033) mark a transfer that has not
   posted. `cardbucket.sent_posted` lowers it by each card payment posted on or after that date when it is accepted (or
   given card charges by hand), and undoing the reconciliation puts it back. The forecast never reads it.
