@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.9.1 - 2026-12-25
+
 ### Added
 - **Scenes for the themes.** Lagoon is a fish tank, Forest has trees with butterflies by day and lightning bugs by night,
   Ledger paper has handwriting in the margins, and Sunset has a low sun and slow clouds, or a night sky. They stay beside the
