@@ -9,6 +9,8 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-25
+
 ### Added
 - **Themes.** Account > Themes has five new looks next to the app's own, each with a light and a dark version. "Make your
   own" changes the colours, buttons, corners, font, spacing and background while you watch, and warns when something

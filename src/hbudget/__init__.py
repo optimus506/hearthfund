@@ -1,3 +1,3 @@
 """hearthfund: a self-hosted household budget (checkbook forecast, bills, reconciliation)."""
 
-__version__ = '1.8.0'
+__version__ = '1.9.0'
