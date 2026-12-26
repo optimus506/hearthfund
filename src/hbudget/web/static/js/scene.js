@@ -1,5 +1,5 @@
-// The scene beside a theme (D-137): a fish tank, a forest, handwriting or a sunset sky, by day or by night. It is
-// decoration only: hidden from screen readers, never behind text, paused when the page is not seen. A theme names a
+// The scene beside a theme (D-137): a fish tank, a forest, handwriting, a sunset sky or raining code, by day or
+// by night. It is decoration only: hidden from screen readers, never behind text, paused when the page is not seen. A theme names a
 // scene; everything it shows is drawn here. Positions are set through the CSSOM (the content policy allows no
 // inline styles) and come from fixed numbers, so a scene looks the same on every page.
 import { el, svg } from './api.js';
@@ -208,8 +208,44 @@ function sunset(stage, night, wide) {
   }
 }
 
+// ---------- Raining code: columns of signs. They are drawn here as strokes in a 10 by 12 box, because not every device
+// has a font for them, and none is a digit: nothing that could be taken for a figure of the budget.
+const SIGNS = [
+  [[0, 1, 10, 1, 6, 5], [5, 4, 5, 7, 1, 12]], [[9, 0, 1, 6], [6, 3, 6, 12]], [[5, 0, 5, 2], [1, 6, 1, 2, 9, 2, 8, 8, 3, 12]],
+  [[1, 1, 9, 1], [5, 1, 5, 11], [0, 11, 10, 11]], [[0, 3, 9, 3, 8, 11, 6, 11], [5, 0, 4, 7, 0, 12]], [[1, 3, 9, 2], [0, 7, 10, 6], [4, 0, 6, 12]],
+  [[4, 0, 0, 6], [3, 2, 9, 2, 7, 8, 2, 12], [3, 5, 7, 8]], [[0, 4, 10, 4], [3, 1, 3, 7], [7, 0, 7, 7, 3, 12]], [[1, 1, 8, 1, 5, 7, 0, 12], [5, 7, 10, 12]],
+  [[1, 1, 2, 4], [5, 0, 6, 3], [9, 1, 8, 7, 2, 12]], [[2, 1, 8, 1], [0, 5, 10, 5], [5, 5, 5, 8, 2, 12]], [[3, 0, 3, 12], [3, 5, 8, 8]],
+  [[1, 0, 1, 11, 9, 11], [1, 5, 8, 3]], [[0, 3, 10, 3], [5, 0, 5, 12], [2, 6, 0, 10], [8, 6, 10, 10]], [[4, 0, 1, 10, 9, 9], [7, 6, 10, 12]],
+  [[8, 0, 5, 7, 0, 12], [2, 3, 9, 10]], [[1, 1, 9, 1], [0, 5, 10, 5], [4, 1, 4, 11, 9, 11]], [[1, 6, 1, 1, 9, 1, 8, 7, 3, 12]],
+];
+const SIGN = 17;                                       // from one sign to the next
+function drop(n, seed, colours, size) {
+  const s = draw(12 * size, n * SIGN * size, '-1 -2 12 ' + n * SIGN);
+  const parts = ['', '', '', ''];                      // far tail, tail, body, head: one path each
+  for (let i = 0; i < n; i++) {
+    const sign = SIGNS[(seed * 7 + i * i * 5 + i * 3) % SIGNS.length], flip = (seed + i) % 3 === 0;
+    const at = i === n - 1 ? 3 : Math.floor(i / (n - 1) * 3);
+    for (const l of sign) for (let j = 0; j < l.length; j += 2) parts[at] += (j ? 'L' : 'M') + (flip ? 10 - l[j] : l[j]) + ' ' + (l[j + 1] + i * SIGN);
+  }
+  parts.forEach((d, i) => svg('path', { d, stroke: colours[i === 3 ? 1 : 0], opacity: [.2, .5, .85, 1][i], 'stroke-width': 1.5, ...line }, s));
+  return s;
+}
+function code(stage, night, wide) {
+  const colours = night ? ['#19c94b', '#d6ffe0'] : ['#5fae78', '#0a5c2a'];
+  // enough columns for the window at its widest, so making it bigger leaves no bare edge; past 48 they stand further apart
+  const most = Math.max(innerWidth, screen.width), room = wide ? most / 2 - 460 : Math.min(most, 1180);
+  const gap = Math.max(wide ? 21 : 26, room / 48), n = Math.ceil(room / gap);
+  for (const [k, side] of sides(stage, wide).entries()) {
+    for (let i = 0; i < n; i++) {
+      const seed = i * 5 + k * 3 + 1, far = seed % 3 === 0, size = far ? .7 : 1, signs = wide ? 13 + (seed * 7) % 12 : 5 + seed % 4;
+      const tail = signs * SIGN * size, c = div('rain', { [k ? 'right' : 'left']: 4 + i * gap + 'px', height: 'calc(100% + ' + tail + 'px)', opacity: far ? .55 : 1 }, drop(signs, seed, colours, size));
+      side.append(time(c, (wide ? 13 : 7) + (seed * 11) % 9 + (far ? 5 : 0), (i * .382 + k * .21) % 1));
+    }
+  }
+}
+
 // ---------- showing it
-const SCENES = { lagoon, forest, ledger, sunset };
+const SCENES = { lagoon, forest, ledger, sunset, code };
 let stage = null, shown = '';
 
 export function show() {

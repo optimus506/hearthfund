@@ -302,7 +302,8 @@ def test_mcp_handshake_and_tools(admin, anon):
     all_tools = {t['name']: t for t in rpc(anon, rw, 'tools/list').json()['result']['tools']}
     assert 'get_summary' in read_tools and 'add_expected_item' not in read_tools and 'set_bill_status' not in read_tools
     assert set(all_tools) - read_tools == {
-        'add_expected_item', 'set_bill_status', 'set_expected_item_status', 'change_row_amount', 'add_row',
+        'add_expected_item', 'edit_expected_item', 'set_bill_status', 'set_expected_item_status',
+        'change_row_amount', 'add_row',
         'remove_row', 'mark_row_done', 'undo_row_change', 'charge_row_to_card', 'undo_card_charge', 'clear_card_credit',
         'mark_transfer_sent', 'undo_transfer_sent',
         'move_row', 'set_hold_date', 'pay_hold_now',

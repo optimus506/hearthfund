@@ -65,6 +65,7 @@ OPTIONS: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
         'forest': ('Forest', {}),
         'ledger': ('Handwriting', {}),
         'sunset': ('Sunset sky', {}),
+        'code': ('Raining code', {}),
     },
 }
 # the app's own look, as in app.css (tests check they match): every stylesheet states all of it, so a preview over
@@ -125,6 +126,10 @@ BUILTIN: dict[str, dict[str, Any]] = {
                        _palette('#1a1610', '#251f17', '#efe5d2', '#dfb27a', '#a99a82', '#3b3225'),
                        font='serif', corners='slight', backdrop='grid', buttons='outline',
                        scene='ledger'),
+    'code': _builtin('Raining code',
+                     _palette('#e8f3e9', '#f8fdf8', '#0c2413', '#0a6630', '#3f5f48', '#bcd8c1'),
+                     _palette('#020703', '#08110a', '#c4f5cd', '#39ff6a', '#6fbd80', '#1b3d24'),
+                     font='mono', corners='square', buttons='outline', scene='code'),
     'contrast': _builtin('High contrast',
                          _palette('#ffffff', '#ffffff', '#000000', '#0033a0', '#333333', '#555555'),
                          _palette('#000000', '#000000', '#ffffff', '#ffd400', '#d0d0d0', '#8c8c8c'),

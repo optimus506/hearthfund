@@ -121,6 +121,11 @@ def card_names(budget: Budget) -> dict[str, str]:
     return {a.id: a.name for a in budget.accounts}
 
 
+def credit_cards(budget: Budget) -> list[J]:
+    """The cards something can be charged to."""
+    return [{'id': a.id, 'name': a.name} for a in budget.accounts if a.kind is AccountKind.CREDIT_CARD]
+
+
 def card_transfer(t: CardTransfer, budget: Budget) -> J:
     """What to move to one card (#31): its open card-funded rows and their total."""
     return {'card': t.card, 'card_name': card_names(budget).get(t.card, t.card), 'total': t.total,
@@ -195,8 +200,7 @@ def ledger(budget: Budget, f: Forecast, *, today: date, start: date | None = Non
             'series': [{'id': s.id, 'name': s.name, 'kind': str(s.kind), 'status': str(s.status), 'notes': s.notes}
                        for s in budget.series],
             'labels': list(label_rules.in_use(budget.series, budget.rows)),
-            'credit_cards': [{'id': a.id, 'name': a.name} for a in budget.accounts
-                             if a.kind is AccountKind.CREDIT_CARD],
+            'credit_cards': credit_cards(budget),
             'buckets': buckets(budget, today=today),
             # per payday group: the balance once the pay is in, just before the next pay, the low, and what is
             # counted between them besides the listed rows, so the group adds up (D-129)

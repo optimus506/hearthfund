@@ -69,6 +69,8 @@ RULE = {'name': {'type': 'string', 'minLength': 1, 'maxLength': 60},
                     'description': 'Series ids or one-off row names it clears (see list_rules)'},
         'card': {'type': ['string', 'null'], 'maxLength': 40}, 'note': {'type': 'string', 'maxLength': 300}}
 DATE = {'type': 'string', 'pattern': r'^\d{4}-\d{2}-\d{2}$', 'description': 'YYYY-MM-DD'}
+EXPECTED = {'label': {'type': 'string', 'minLength': 1, 'maxLength': 60}, 'amount': CENTS,
+            'direction': {'type': 'string', 'enum': ['out', 'in']}, 'date': DATE}
 _CL = hh.CARD_CATEGORY_LIMITS   # the same limits as the Card page and the REST API (D-114)
 CATEGORY = {'type': 'string', 'minLength': 1, 'maxLength': _CL['name'],
             'description': 'A card category name (see list_card_categories), or Other'}
@@ -288,11 +290,17 @@ TOOLS = [
          lambda c, purchase_id, category: v1.op_move_purchase(c, purchase_id, category)),
     Tool('add_expected_item', 'Add an expected item', 'Record money the household expects to come in or go out on a '
          'date (it then counts in the forecast). Needs a write token.', 'editor',
-         {'label': {'type': 'string', 'minLength': 1, 'maxLength': 60}, 'amount': CENTS,
-          'direction': {'type': 'string', 'enum': ['out', 'in']}, 'date': DATE},
+         EXPECTED,
          ('label', 'amount', 'direction', 'date'),
          lambda c, label, amount, direction, date: v1.op_add_expected(c, label, amount, direction, date),
          idempotent=False),
+    Tool('edit_expected_item', 'Change an expected item', 'Change the label, amount, direction or date of an expected '
+         'item (from list_expected_items); leave out what stays. `was` is the item as you last read it: if it '
+         'changed since, nothing is saved and the answer says so. Needs a write token.', 'editor',
+         {'item_id': ID, 'was': {'type': 'object', 'additionalProperties': False, 'required': [*EXPECTED, 'status'],
+                                 'properties': {**EXPECTED, 'id': ID,
+                                                'status': {'type': 'string', 'enum': ['open', 'done']}}}, **EXPECTED},
+         ('item_id', 'was'), lambda c, item_id, was, **f: v1.op_edit_expected(c, item_id, was, **f)),
     Tool('set_bill_note', 'Note on a bill', 'Write a short note on one bill or row (an id from '
          'list_upcoming_bills), e.g. "paid by phone" or "ask about the late fee"; an empty note clears it. It shows '
          'on the Bills page. Needs a write token.', 'contributor',
@@ -340,7 +348,8 @@ TOOLS = [
     Tool('pay_hold_now', 'Pay a hold now', 'A hold becomes an ordinary bill due today, to schedule and pay like any '
          'other (to put its money back instead, remove_row releases it). Needs a write token.', 'editor',
          {'row_id': ID}, ('row_id',), lambda c, row_id: v1.op_pay_hold_now(c, row_id)),
-    Tool('remove_row', 'Remove a row', 'Mark one open row as not happening (it leaves the forecast; for one already '
+    Tool('remove_row', 'Remove a row', 'Release one open row: it will not happen, so its money goes back (it '
+         'leaves the forecast; for one already '
          'in the bank use mark_row_done). It stays in '
          'the budget as removed, so undo_row_change brings it back. `expected_amount` as for change_row_amount. '
          'Needs a write token.', 'editor', {'row_id': ID, 'expected_amount': {**CENTS, 'minimum': 0}},
@@ -391,7 +400,7 @@ TOOLS = [
          'really paying the card down: set it to nothing, so later charges count against checking again '
          '(D-120). Needs a write token.', 'editor', {'card': {'type': 'string', 'maxLength': 40}}, ('card',),
          lambda c, card: v1.op_clear_card_credit(c, card), idempotent=True),
-    Tool('undo_row_change', 'Undo a row change', 'Undo a row\'s Remove or Already paid (it is open again) or Change '
+    Tool('undo_row_change', 'Undo a row change', 'Undo a row\'s Release or Already paid (it is open again) or Change '
          '(back to the earlier amount). Needs a write token.', 'editor', {'row_id': ID}, ('row_id',),
          lambda c, row_id: v1.op_undo_row(c, row_id), idempotent=False),
     Tool('move_row', 'Move a row', 'List a row right after another row (such as the payday that funds it); it then '

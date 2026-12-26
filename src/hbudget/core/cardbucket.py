@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from .ledger import add_row
 from .models import (
     Account,
     AccountKind,
@@ -28,9 +29,9 @@ from .models import (
 )
 from .rules import matches
 
-__all__ = ['AUTO_BACK_DAYS', 'AUTO_DAYS', 'Bucket', 'add_credit', 'buckets', 'charge', 'charged_from', 'clear_credit',
-           'credit_of', 'from_purchases', 'is_item', 'mark_sent', 'sent_posted', 'stale', 'uncharge',
-           'unmark_sent']
+__all__ = ['AUTO_BACK_DAYS', 'AUTO_DAYS', 'Bucket', 'add_credit', 'buckets', 'charge', 'charge_expected',
+           'charged_from', 'clear_credit', 'credit_of', 'from_purchases', 'is_item', 'mark_sent', 'sent_posted',
+           'stale', 'uncharge', 'unmark_sent']
 
 AUTO_DAYS = 7          # a purchase matches an open row due this many days either side of it (D-121)
 AUTO_BACK_DAYS = 14    # purchases older than this when they arrive are history, not new charges
@@ -198,6 +199,21 @@ def charge(budget: Budget, row_id: str, card: str, amount: Cents, *, on: date, b
     rows = tuple(parent if x.id == r.id else x for x in budget.rows)
     b = replace(budget, rows=(*rows, item))
     return _set_credit(b, card, credit_of(b, card) - covered) if covered else b
+
+
+def charge_expected(budget: Budget, item_id: str, card: str, amount: Cents, *, on: date, by: str, row_id: str,
+                    charge_id: str) -> Budget:
+    """Charge an expected item to a card (D-140). It is not a ledger row, so it first becomes a one-off spending row
+    (`row_id`) of the same name, amount and date, and that row is charged: the forecast counts the money once, and
+    what is not charged stays on the row."""
+    e = next((x for x in budget.expected if x.id == item_id), None)
+    if e is None:
+        raise KeyError(item_id)
+    if e.status != 'open' or e.direction != 'out':
+        raise ValueError('Only an open expected item with money going out can be charged to a card.')
+    b = replace(budget, expected=tuple(x for x in budget.expected if x.id != item_id))
+    b = add_row(b, row_id, e.label, Kind.SPENDING, e.amount, e.date)
+    return charge(b, row_id, card, amount, on=on, by=by, item_id=charge_id)
 
 
 def uncharge(budget: Budget, item_id: str) -> Budget:

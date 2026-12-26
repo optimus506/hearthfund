@@ -99,10 +99,6 @@ def test_settings_watermarks_marks_and_paid_fields_round_trip(conn: sqlite3.Conn
     assert loaded.settings == settings and loaded.expected == b2.expected and loaded.series == b2.series
     assert next(x for x in loaded.rows if x.id == r.id) == marked
     assert loaded.last_reconciled_through == TODAY
-    repo.set_expected_status(conn, hid, 'e1', 'done', user_id=uid)
-    assert repo.load_budget(conn, hid).expected[0].status == 'done'
-    with pytest.raises(ValueError):
-        repo.set_expected_status(conn, hid, 'e1', 'maybe', user_id=uid)  # type: ignore[arg-type]
 
 
 def test_household_scoping(conn: sqlite3.Connection) -> None:
@@ -134,8 +130,7 @@ def test_household_scoping(conn: sqlite3.Connection) -> None:
     assert all(e['by'] != 'alice' for e in b_extras.audit)
     assert {x['id'] for x in repo.list_audit(conn, b, limit=10_000)}.isdisjoint({x['id'] for x in a_audit})
     assert repo.load_budget(conn, b).expected == ()
-    for fn in (lambda: repo.set_expected_status(conn, b, 'e1', 'done', user_id=uid_b),
-               lambda: repo.set_upload_status(conn, b, 'u1', 'imported'), lambda: repo.delete_upload(conn, b, 'u1'),
+    for fn in (lambda: repo.set_upload_status(conn, b, 'u1', 'imported'), lambda: repo.delete_upload(conn, b, 'u1'),
                lambda: repo.delete_profile(conn, b, 'p1')):
         with pytest.raises(KeyError):
             fn()

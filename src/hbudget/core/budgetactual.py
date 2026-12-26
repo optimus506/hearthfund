@@ -10,7 +10,7 @@ history table is needed.
   remaining amounts, so each row shows its own share and the shares add up to the posting.
 - A row cleared without any posting or charge ("Already paid", a released leftover) has no actual: it is
   counted as planned and flagged, never as $0 spent.
-- A removed row ("won't be paid") counts as planned with nothing spent.
+- A removed row ("Release") counts as planned with nothing spent.
 - A row still open counts as planned; what it has been paid so far is its actual, and it is flagged as open.
 
 The month is the row's occurrence date before any weekend shift, so a bill due the 31st that the bank takes on the

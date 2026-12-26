@@ -13,7 +13,7 @@ cannot be spent), or moved each month to another account ("Move to Savings"), fr
 Everything is derived from the item's rows, so nothing is stored but the fund's start, what was already saved,
 where it waits and any leftovers given back. A closed cycle's cost is what paid its row (the bank postings, as in
 budget vs actual); `paid` maps bank transaction ids to their amounts. Without it a cleared row counts as paid at
-its amount. A removed row ("won't be paid") ends no cycle: saving carries on toward the next one.
+its amount. A removed row ("Release") ends no cycle: saving carries on toward the next one.
 """
 from __future__ import annotations
 

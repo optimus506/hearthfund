@@ -1388,8 +1388,8 @@ the database are validated against `^#[0-9a-f]{6}$` or a known `--f-*` token bef
 | `/setup` | first run only (no users yet): create the admin account and the first household (empty, demo, or import) |
 | `/login`, `/logout` | `/logout` is POST only (with CSRF); GET shows a "Sign out" button |
 | `/` | redirect to the user's first household `/h/{hid}/bills` |
-| `/h/{hid}/bills` | summary strip + alerts; bills grouped by funding payday; status segment control; Change / Remove / Undo; balance chart; "show as table"; horizon setting (next N weeks) |
-| `/h/{hid}/plan` | what-if (in-page only; verdict Yes / Tight / No with low and year end; dashed line on the chart; "Add to expected") and expected items (add, mark posted, delete) |
+| `/h/{hid}/bills` | summary strip + alerts; bills grouped by funding payday; status segment control; Change / Already paid / Release / Undo, the same on bills, budget lines, holds and expected items (D-139, D-140); balance chart; "show as table"; horizon setting (next N weeks) |
+| `/h/{hid}/plan` | what-if (in-page only; verdict Yes / Tight / No with low and year end; dashed line on the chart; "Add to expected") and expected items (add, change, already paid, release, charge to a card) |
 | `/h/{hid}/debts` | debt table (balance, APR, payment, minimum, limit, utilization, monthly interest, as-of, promo end, APR after, deferred), add/edit form, payoff plan controls (method, extra per month, one-time extra + month, mortgage include switch) and results |
 | `/h/{hid}/report` | Sankey, Actual / Budget toggle, per-month figures, group legend |
 | `/h/{hid}/checkup` | budget vs actual per bill, verdict colours, cap rule weekly totals |
@@ -1415,7 +1415,8 @@ the database are validated against `^#[0-9a-f]{6}$` or a known `--f-*` token bef
 | POST `/rows/{row_id}/remove` · `/undo` | editor | remove (kept as removed) / undo change or removal |
 | POST `/rows` `{name, kind, amount, due, after?}` · POST `/rows/{id}/move` `{after}` | editor | one-off row, reorder |
 | POST `/whatif` `{items[], row_amounts{}}` | viewer | forecast with the what-ifs, nothing saved |
-| GET/POST/PUT/DELETE `/expected[/id]` | editor | expected items |
+| GET/POST/PUT/DELETE `/expected[/id]` | editor (GET viewer) | expected items; PUT takes `was`, the item as the page showed it: 409 when it changed since |
+| POST `/expected/{id}/charge` `{card, amount, was}` | editor | charged to a card (D-140): the item becomes a one-off spending row on its date, and that row is charged |
 | POST `/expected/{id}/status` `{status: open\|done}` | contributor | the only expected-item change a contributor can make |
 | GET/POST/PUT/DELETE `/series[/id]` · POST `/series/{id}/seasonal` `{rules, from, dry_run}` · POST `/generate` | editor | series, seasonal amounts (dry run lists RowChanges), extend horizon |
 | GET/POST/PUT/DELETE `/accounts[/id]` · POST `/payoff` | editor / viewer | debts, payoff plan |
@@ -1523,7 +1524,7 @@ next 8 weeks) are hidden behind "Show more".
 | Action | owner | editor | contributor | viewer |
 |---|---|---|---|---|
 | view everything, what-if, forecast exports, past reconciliation reports | yes | yes | yes | yes |
-| mark bill status, mark an expected item posted/open | yes | yes | yes | no |
+| mark bill status, mark an expected item already paid/open | yes | yes | yes | no |
 | change/remove/undo rows, series, rules, debts, expected items, notes, uploads, reconcile preview/apply, backup export | yes | yes | no | no |
 | import (replace/merge), wipe, members | yes | no | no | no |
 
