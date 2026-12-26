@@ -1752,3 +1752,10 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   making that row keeps one kind of charge, and as the item is gone the forecast counts the money once.
 - **Alternatives:** charging the item itself: buckets, card payments and undo would all need a second kind of parent. Making every
   expected item a row: it would lose the match by amount alone when its posting arrives.
+
+## D-141 A long card bucket is folded (2026-12-25)
+- **Decision:** On Bills, a card's bucket with more than three items shows one line with their count and total, and Show. The
+  amount to move, Transfer sent and the credit stay in view. Open or folded is remembered per card in the browser. The page
+  search looks inside a folded bucket.
+- **Why:** with thirty purchases on a card, the first bill was several screens down. The total is what is acted on.
+- **Alternatives:** always folded: hides two or three items for no gain. Moving buckets under the bills: they count first.

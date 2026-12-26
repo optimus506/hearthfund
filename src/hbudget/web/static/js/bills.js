@@ -122,6 +122,29 @@ function sentForm(b, post) {
   return form;
 }
 
+// a long bucket folds into one line with the count and the total (D-141), so the first bill is not pages down; what
+// was opened or folded by hand is remembered in this browser, per card
+const BUCKET_SHOWN = 3, bucketKey = 'hb.buckets.' + location.pathname;
+let bucketOpen = {};
+try { bucketOpen = JSON.parse(localStorage.getItem(bucketKey) || '{}') || {}; } catch (e) { /* storage off or bad JSON */ }
+const bucketItems = (b) => b.automatic.length + b.by_hand.length;
+const longBucket = (b) => bucketItems(b) > BUCKET_SHOWN;
+
+function bucketFold(b, open) {
+  const flip = () => {
+    bucketOpen[b.card] = !open;
+    try { localStorage.setItem(bucketKey, JSON.stringify(bucketOpen)); } catch (e) { /* storage off */ }
+    renderList();
+    const again = [...document.querySelectorAll('.bucketfold button')].find((x) => x.dataset.card === b.card);
+    if (again) again.focus();
+  };
+  return el('div', { class: 'bill fold bucketfold', 'data-status': 'expected' }, el('i', { class: 'stripe' }),
+    el('div', { class: 'what' }, el('span', { class: 'name', text: bucketItems(b) + ' items on ' + b.card_name })),
+    el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(b.total) }),
+      el('button', { class: 'btn small', type: 'button', 'data-card': b.card, 'aria-expanded': String(open), text: open ? 'Hide' : 'Show',
+        'aria-label': (open ? 'Hide' : 'Show') + ' the items on ' + b.card_name, onclick: flip })));
+}
+
 // one card's bucket (D-119): money already on the card that still has to move from checking to it
 function bucketBox(b, opts) {
   const o = opts || {};
@@ -150,12 +173,14 @@ function bucketBox(b, opts) {
     el('div', { class: 'right' }, el('span', { class: 'amt num', text: money(b.sent) }),
       !o.readOnly && can('contributor') ? el('button', { class: 'btn', type: 'button', text: 'Not sent', 'aria-label': 'Take back the transfer to ' + b.card_name,
         onclick: (ev) => post(ev.currentTarget, 'unsent', {}) }) : null)) : null;
+  const long = longBucket(b), open = !long || !!bucketOpen[b.card];
+  const rows = open || state.q.trim() ? [...b.automatic.map((x) => line(x, true)), ...b.by_hand.map((x) => line(x, false))] : [];   // a search looks inside too
   return el('section', { class: 'group bucket', 'aria-label': 'To move to ' + b.card_name },
     el('div', { class: 'ghead' }, el('span', { class: 'who' }, b.to_move ? 'To move to ' + b.card_name + ' now' : b.sent ? 'On its way to ' + b.card_name : b.card_name),
       el('span', { class: 'num' }, el('b', { text: b.to_move ? money(b.to_move) : '' }))),
     b.total ? el('p', { class: 'small muted' }, split + '. Already on the card: counted against checking until a card payment clears it.') : null,
     b.to_move && !o.readOnly && can('contributor') ? sentForm(b, post) : null, sent, credit,
-    ...b.automatic.map((x) => line(x, true)), ...b.by_hand.map((x) => line(x, false)));
+    long ? bucketFold(b, open) : null, ...rows);
 }
 
 // "Charged to credit card" (D-119): part or all of this row goes into a card's bucket, the rest stays on the row
@@ -282,7 +307,11 @@ async function bulk(action, extra, btn) {
   } catch (e) { say(msg, e.message, 'err'); if (e.status === 409 || e.status === 404) await load(); }
 }
 // the page search in the tab row (search.js) also searches every open row, not only the weeks shown
-$('pageSearch').addEventListener('pagesearch', (e) => { state.q = e.detail; renderFind(); });
+$('pageSearch').addEventListener('pagesearch', (e) => {
+  const was = !!state.q.trim();
+  state.q = e.detail; renderFind();
+  if (was !== !!state.q.trim() && state.data && (state.data.buckets || []).some(longBucket)) renderList();   // folded buckets open for a search
+});
 $('bulkChange').addEventListener('click', (ev) => {
   const c = toCents($('bulkAmount').value);
   if (!(c >= 0)) { say(msg, 'Enter the new amount, for example 120.00.', 'err'); $('bulkAmount').focus(); return; }
