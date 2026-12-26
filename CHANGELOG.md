@@ -9,6 +9,12 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.9.3 - 2026-12-25
+
+### Added
+- **A long list of items to move to a card folds into one line** on Bills, with how many there are and the total. Show opens it,
+  and your browser remembers the choice for each card (D-141).
+
 ## 1.9.2 - 2026-12-25
 
 ### Added

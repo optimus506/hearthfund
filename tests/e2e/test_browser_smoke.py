@@ -540,6 +540,31 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.wait_for_selector('.group.bucket .name:text-is("Refund")')
         page.wait_for_selector('#groups .bill.compact:has(.name:text-is("Refund")):has-text("$25.00")')
         assert page.locator(line + ':has-text("Expected")').count() == 0
+        # a bucket of more than three items folds into a count and a total (D-141); a search still looks inside
+        assert page.locator('.bucketfold').count() == 0
+        page.evaluate('''async () => {
+            const d = JSON.parse(document.getElementById('page-data').textContent), url = '/api/h/' + d.hid;
+            const led = await (await fetch(url + '/ledger')).json();
+            const row = led.rows.find((r) => r.name === 'Refund' && r.state === 'open' && !r.charge);
+            for (let i = 0; i < 4; i++) {
+              const r = await fetch(url + '/rows/' + row.id + '/charge', {method: 'POST', body: JSON.stringify(
+                {card: led.credit_cards[0].id, amount: 100}),
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': d.csrf}});
+              if (!r.ok) throw new Error(await r.text());
+            } }''')
+        page.goto(h + '/bills')
+        page.wait_for_selector('.bucketfold:has-text("5 items on"):has-text("$24.00")')
+        inside = page.locator('.group.bucket .bill.line')
+        assert inside.count() == 0
+        page.fill('#pageSearch', 'refund')
+        inside.nth(4).wait_for()
+        page.press('#pageSearch', 'Escape')
+        inside.first.wait_for(state='detached')
+        page.click('.bucketfold button:has-text("Show")')
+        assert inside.count() == 5
+        page.goto(h + '/bills')                                          # remembered in this browser
+        page.wait_for_selector('.bucketfold button:has-text("Hide")')
+        assert inside.count() == 5
 
         # Bill setup: "Every 3 months" is Monthly with every N filled in (D-099); the saved item says so and edits back
         page.goto(h + '/series')
