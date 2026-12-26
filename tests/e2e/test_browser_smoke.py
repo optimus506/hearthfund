@@ -169,13 +169,14 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         assert 'Held since' in page.inner_text('.group.holds')
         page.click('.group.holds button:has-text("Change…")')
         page.click('.group.holds button:has-text("Release")')
-        page.click('.group.holds button:has-text("Release $800.00?")')
         page.wait_for_selector('.group.holds .released:has-text("Released")')
         page.click('.group.holds .released button:has-text("Undo")')
         page.wait_for_selector('.group.holds .bill:not(.released) .name:has-text("Vet visit")')
         page.click('.group.holds button:has-text("Change…")')
-        page.click('.group.holds button:has-text("All spent")')
-        page.wait_for_selector('.group.holds .released:has-text("All spent")')
+        words = page.locator('.group.holds .editrow > .acts button').all_inner_texts()
+        assert words == ['Save', 'Already paid', 'Release', 'Make it a bill due today', 'Cancel']
+        page.click('.group.holds button:has-text("Already paid")')
+        page.wait_for_selector('.group.holds .released:has-text("Already paid")')
         page.goto(h + '/report')
         page.wait_for_selector('#flowKpis .kpi')
         page.click('text=Budget, next 12 months')
@@ -383,7 +384,7 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         assert help_box['y'] + help_box['height'] <= note_box['y']
         # Charged to credit card (D-119): part of the line goes into the card's bucket above the list, the rest
         # stays on the line; Undo in the bucket puts it back
-        page.locator('#groups .editrow input[id^="chamt-"]').fill('1.25')
+        page.locator('#groups .editrow input[id$="-amt"]').fill('1.25')
         page.locator('#groups .editrow button:has-text("Charge it")').click()
         page.wait_for_selector('#groups .group.bucket >> text=Charged by hand $1.25')
         page.wait_for_selector('#groups .bill .meta >> text=$1.25 charged to')
@@ -431,7 +432,7 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.wait_for_function('s => document.getElementById("strip").innerText === s', arg=strip0)
         open_row('#groups .bill.compact:has(.pill.s-autopay)')
         page.locator('#groups .bill.more button:has-text("Change")').click()
-        page.locator('#groups button:has-text("Won’t be paid")').click()
+        page.locator('#groups button:has-text("Release")').click()
         page.wait_for_selector('#groups .bill.removed')
         page.wait_for_function('s => document.getElementById("strip").innerText !== s', arg=strip0)
         # A removed row stays in view on this visit only; after a reload it waits behind "Show removed rows"
@@ -454,6 +455,33 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.wait_for_selector('#groups .bill.removed >> text=already paid')
         page.wait_for_function('s => document.getElementById("strip").innerText !== s', arg=strip0)
         open_row('#groups .bill.compact.removed')
+        page.locator('#groups .bill.more button:has-text("Undo")').click()
+        page.wait_for_function('s => document.getElementById("strip").innerText === s', arg=strip0)
+
+        # a changed row keeps Change beside Undo (D-139), with the same words as a hold
+        bill = '#groups .bill.compact:has(.pill.s-autopay)'
+        name = page.locator(bill + ' .name').first.inner_text().split('\n')[0]
+        mine = '#groups .bill.compact:has(.was):has(.name:has-text("%s"))' % name
+        open_row(bill)
+        page.locator('#groups .bill.more button:has-text("Change")').click()
+        words = page.locator('#groups .editrow > .acts button').all_inner_texts()
+        assert words == ['Save', 'Already paid', 'Release', 'Cancel']
+        page.fill('#groups .editrow input[id^="chg-"]', '350.00')
+        page.click('#groups .editrow button:has-text("Save") >> nth=0')
+        page.wait_for_selector(mine)
+        open_row(mine)
+        assert page.locator('#groups .bill.more .acts > button').all_inner_texts() == ['Undo', 'Change']
+        page.locator('#groups .bill.more button:has-text("Change")').click()
+        page.wait_for_selector('#groups .editrow')
+        # part of it on a card: Undo waits, and says why
+        page.fill('#groups .form.charge input[id$="-amt"]', '50.00')
+        page.click('#groups .form.charge button:has-text("Charge it")')
+        page.wait_for_selector('.group.bucket')
+        open_row(mine)
+        assert page.locator('#groups .bill.more .acts > button:has-text("Undo")').is_disabled()
+        assert 'undo that charge' in page.inner_text('#groups .bill.more .acts')
+        page.locator('.group.bucket .bill.line:has-text("Charged") button:has-text("Undo")').first.click()
+        page.wait_for_selector('#groups .bill.more .acts > button:has-text("Undo"):enabled')
         page.locator('#groups .bill.more button:has-text("Undo")').click()
         page.wait_for_function('s => document.getElementById("strip").innerText === s', arg=strip0)
 
@@ -488,6 +516,30 @@ def test_browser_smoke(server: tuple[str, Path]) -> None:
         page.select_option('#exDir', 'in')
         page.click('#exForm button[type=submit]')
         page.wait_for_selector('#exList >> text=Refund')
+        # it opens on Plan and on Bills with the same editor (D-140); money out can go on a card
+        page.click('#exList button:has-text("Change…")')
+        words = page.locator('#exList .editrow > .acts button').all_inner_texts()
+        assert words == ['Save', 'Already received', 'Won’t come in', 'Cancel']
+        page.fill('#exList input[id^="exa-"]', '45.00')
+        page.select_option('#exList select[id^="ext-"]', 'out')
+        page.click('#exList button:has-text("Save")')
+        page.wait_for_selector('#exList >> text=Money out $45.00')
+        page.goto(h + '/bills')
+        line = '#groups .bill.line:has(.name:text-is("Refund"))'
+        page.wait_for_selector(line)
+        page.click(line + ' button:has-text("Change…")')
+        words = page.locator('#groups .editrow > .acts button').all_inner_texts()
+        assert words == ['Save', 'Already paid', 'Release', 'Cancel']
+        page.click('#groups .editrow button:has-text("Release")')
+        page.wait_for_selector(line, state='detached')
+        page.click('#undoToast button:has-text("Undo")')                 # back from the Trash
+        page.wait_for_selector(line)
+        page.click(line + ' button:has-text("Change…")')
+        page.fill('#groups .form.charge input[id$="-amt"]', '20.00')
+        page.click('#groups .form.charge button:has-text("Charge it")')
+        page.wait_for_selector('.group.bucket .name:text-is("Refund")')
+        page.wait_for_selector('#groups .bill.compact:has(.name:text-is("Refund")):has-text("$25.00")')
+        assert page.locator(line + ':has-text("Expected")').count() == 0
 
         # Bill setup: "Every 3 months" is Monthly with every N filled in (D-099); the saved item says so and edits back
         page.goto(h + '/series')

@@ -18,6 +18,11 @@ playwright = pytest.importorskip('playwright.sync_api')
 
 VAR = "(n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim()"
 
+# how far the last column on each side is from the inner edge of that side
+BARE = """() => [...document.querySelectorAll('.scene .side')].map((s, k) => {
+  const side = s.getBoundingClientRect(), last = s.lastElementChild.getBoundingClientRect();
+  return k ? last.left - side.left : side.right - last.right; })"""
+
 
 def test_themes_page(tmp_path: Path) -> None:
     import uvicorn
@@ -88,7 +93,7 @@ def test_themes_page(tmp_path: Path) -> None:
 
             # scenes: wide and narrow, day and night, always outside the content column
             wide = page
-            for name in ('lagoon', 'forest', 'ledger', 'sunset'):
+            for name in ('lagoon', 'forest', 'ledger', 'sunset', 'code'):
                 wide.click('.themecard[data-id="%s"]' % name)
                 wide.wait_for_selector('.themecard[data-id="%s"][aria-pressed="true"]' % name)
                 for w, h in ((1440, 900), (390, 844)):
@@ -113,6 +118,16 @@ def test_themes_page(tmp_path: Path) -> None:
                 wide.set_viewport_size({'width': 1440, 'height': 900})
                 wide.goto(base + '/account/themes')
                 wide.wait_for_selector('.themecard')
+            # raining code, still on, reaches the content column on a very wide screen too
+            page.set_viewport_size({'width': 3840, 'height': 1200})
+            page.goto(base + '/account/themes')
+            page.wait_for_selector('.scene.wide .rain', state='attached')
+            for bare in page.evaluate(BARE):
+                assert 0 <= bare < 60
+            assert page.locator('.scene .rain').count() <= 96
+            if shots:
+                page.screenshot(path='%s/scene-code-3840.png' % shots)
+            page.set_viewport_size({'width': 1440, 'height': 900})
             page.click('[data-motion-set="still"]')
             page.wait_for_selector('.scene.still', state='attached')
             assert page.evaluate(running) == 0

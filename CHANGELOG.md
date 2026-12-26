@@ -9,6 +9,26 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.9.2 - 2026-12-25
+
+### Added
+- **Expected items can be opened and changed**, on Bills and on Plan: the name, amount, date and type, with the same buttons as
+  the other rows. One that goes on a credit card can be charged to it: it becomes a one-off row on its date, counted once.
+  An edit made on an out-of-date page is refused instead of overwriting the newer one. Access tokens can change them too
+  (`edit_expected_item`) (D-140).
+- **A Raining code theme.** Green on black with columns of falling signs beside the page, or green on pale in the light version. "Make your
+  own" can use the scene too, under Scene (D-138).
+
+### Changed
+- **The same buttons on every row.** Bills, budget lines and holds now all say Already paid and Release, in the same order.
+  Release replaces "Won't be paid" and no longer asks twice, since Undo brings the row back. On a hold, "All
+  spent" is now Already paid, and "Pay now" is "Make it a bill due today", which is what it does. Pay keeps Already
+  received and Won't come in. Holds can have labels too (D-139).
+
+### Fixed
+- **A row whose amount was changed can be changed again**, and charged to a credit card. Only Undo was offered.
+- Undo is greyed out, with the reason, while part of the row is on a card. It used to end in an error.
+
 ## 1.9.1 - 2026-12-25
 
 ### Added

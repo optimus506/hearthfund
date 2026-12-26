@@ -135,7 +135,7 @@ as an upload, like the web page does.
 |---|---|
 | Owner | everything, including import, wipe and members |
 | Editor | change bills, rows, rules, debts and settings; upload and reconcile; back up |
-| Contributor | mark bills autopay / scheduled, and mark expected items posted |
+| Contributor | mark bills autopay / scheduled, and mark expected items already paid |
 | Viewer | read everything |
 
 Owners add members on **More > Members**; the admin manages users and households on **Admin**.

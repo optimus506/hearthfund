@@ -121,7 +121,6 @@ __all__ = [
     'save_reconciliation',
     'seen_txn_ids',
     'set_card_category',
-    'set_expected_status',
     'set_role',
     'set_setting',
     'set_upload_status',
@@ -648,19 +647,6 @@ def _fund_txn_amounts(conn: sqlite3.Connection, hid: int, series: Sequence[Serie
         q = 'SELECT id, amount FROM bank_txns WHERE household_id = ? AND id IN (%s)' % marks  # noqa: S608
         out.update({r['id']: r['amount'] for r in conn.execute(q, (hid, *part))})
     return out
-
-
-def set_expected_status(conn: sqlite3.Connection, hid: int, item_id: str, status: Literal['open', 'done'], *,
-                        user_id: int | None, now: datetime | None = None) -> None:
-    """Only the status of an expected item (the contributor's endpoint: no other field can change)."""
-    if status not in ('open', 'done'):
-        raise ValueError('status is open or done')
-    with transaction(conn):
-        if conn.execute('UPDATE expected_items SET status = ? WHERE household_id = ? AND id = ?',
-                        (status, hid, item_id)).rowcount != 1:
-            raise KeyError(item_id)
-        audit(conn, household_id=hid, user_id=user_id, action='expected.status', row_id=item_id,
-              detail={'status': status}, now=now)
 
 
 # ---------------------------------------------------------------- notes, app settings

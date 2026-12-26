@@ -1,10 +1,12 @@
 // Plan tab: what-if (kept in this browser only) and expected items (shared, in the forecast while open).
 import { api, $, el, money, money0, longD, shortD, toCents, can, say, busy, submitter, isoD, table } from './api.js';
+import { expectedEditor, statusButton } from './expected.js';
 import { loadSummary } from './summary.js';
 import { lineChart } from './chart.js';
 
 const msg = $('msg');
 let whatifs = [];
+let editing = null;      // the expected item whose editor is open
 try { whatifs = JSON.parse(localStorage.getItem('hb.whatifs.' + location.pathname) || '[]'); } catch (e) { whatifs = []; }
 const keep = () => { try { localStorage.setItem('hb.whatifs.' + location.pathname, JSON.stringify(whatifs)); } catch (e) { /* storage off */ } };
 
@@ -57,20 +59,26 @@ $('wiForm').addEventListener('submit', (e) => {
 });
 
 async function renderExpected() {
-  const { items } = await api('GET', '/expected');
+  const { items, credit_cards: cards } = await api('GET', '/expected');
+  drawExpected(items, cards);
+}
+
+function drawExpected(items, cards) {
   const box = $('exList'); box.replaceChildren();
   const shown = items.slice().sort((a, b) => a.date.localeCompare(b.date));
   if (!shown.length) { box.append(el('div', { class: 'empty', text: 'No expected items.' })); return; }
+  const after = { done: async () => { editing = null; await refresh(); }, stale: async (why) => { editing = null; await refresh(); say(msg, why, 'err'); } };
   for (const x of shown) {
+    const open = editing === x.id && x.status === 'open';
+    const flip = (id) => { editing = id; drawExpected(items, cards); };
     const done = x.status === 'done';
     box.append(el('div', { class: 'item' },
-      el('div', { class: 'what' }, el('span', { text: x.label + (done ? ' (posted)' : '') }),
+      el('div', { class: 'what' }, el('span', { text: x.label + (done ? (x.direction === 'in' ? ' (already received)' : ' (already paid)') : '') }),
         el('span', { class: 'muted num', text: (x.direction === 'in' ? 'Money in ' : 'Money out ') + money(x.amount) + ' · expected ' + longD(x.date) })),
       el('div', { class: 'row-actions' },
-        el('button', { class: 'btn', type: 'button', text: done ? 'Mark open' : 'Posted', disabled: !can('contributor'),
-          onclick: () => api('POST', '/expected/' + encodeURIComponent(x.id) + '/status', { status: done ? 'open' : 'done' }).then(refresh, (e) => say(msg, e.message, 'err')) }),
-        can('editor') ? el('button', { class: 'btn danger', type: 'button', text: 'Delete',
-          onclick: () => api('DELETE', '/expected/' + encodeURIComponent(x.id)).then(refresh, (e) => say(msg, e.message, 'err')) }) : null)));
+        done || !can('editor') ? statusButton(x, after)
+          : el('button', { class: 'btn', type: 'button', text: 'Change…', 'aria-expanded': String(open), 'aria-label': 'Change the expected item ' + x.label, onclick: () => flip(open ? null : x.id) }))));
+    if (open) box.append(expectedEditor(x, cards, after, () => flip(null)));
   }
 }
 

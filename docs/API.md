@@ -84,15 +84,16 @@ versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 | `set_merchant_category` | write | Move a store to a category: all its purchases, now and later (`Other` undoes the move) |
 | `set_purchase_category` | write | Move one purchase to a category; re-sorting leaves it there (`null`: sort it automatically again) |
 | `add_expected_item` | write | Record money expected on a date (it then counts in the forecast) |
+| `edit_expected_item` | write | Change an expected item's label, amount, direction or date. `was` is the item as you last read it: refused if it changed since (D-140) |
 | `set_bill_note` | write | A short note on one bill or row (`bill_id`, `note`; empty clears it), shown on the Bills page |
 | `set_bill_labels` | write | The short labels of one bill or row (`bill_id`, `labels`: at most 5, 24 characters each; an empty list clears them), shown as chips after the labels of its recurring item |
 | `set_bill_status` | write | Mark a bill autopay, manual (scheduled) or none |
 | `set_expected_item_status` | write | Mark an expected item done or open |
 | `change_row_amount` | write | Change one open row's amount (`expected_amount`: the amount you last read) |
 | `add_row` | write | Add a one-off income, bill or spending row, optionally after another row or paid by a card. With `hold: true` and no `due` it is a hold (D-127): money out with no date that counts first, right after the bank balance, until it is spent, released (`remove_row`) or all spent (`mark_row_done`); `hold_by` is an optional latest date |
-| `remove_row` | write | Mark a row as not happening (undo with `undo_row_change`) |
+| `remove_row` | write | Release a row: it will not happen, its money goes back (undo with `undo_row_change`) |
 | `mark_row_done` | write | Mark a row already paid or received: in the bank but not matched, such as a refund (undo with `undo_row_change`) |
-| `undo_row_change` | write | Undo a row's Remove, Already paid or Change |
+| `undo_row_change` | write | Undo a row's Release, Already paid or Change |
 | `charge_row_to_card` | write | Charged to credit card: `amount` (default all) of an open bill or spending row goes into the card's bucket, the rest stays on the row; `expected_amount` guards against charging the same money twice (D-119) |
 | `undo_card_charge` | write | Take back one charge: the bucket item leaves and its amount goes back on its row |
 | `mark_transfer_sent` | write | The transfer from checking to a card was sent and has not posted: `amount` (default what is still to send), `expected_sent`. A mark only: no money moves and the forecast stays the same until the payment is reconciled (D-134) |
@@ -162,6 +163,7 @@ the forecast. Errors are
 | `POST /api/v1/what-if` | read | `{"items": [{"label", "amount", "direction": "in" \| "out", "date"}]}`; dates from today on; nothing is saved |
 | `GET /api/v1/expected` | read | |
 | `POST /api/v1/expected` | write | `{"label", "amount", "direction", "date"}` |
+| `PUT /api/v1/expected/{id}` | write | `{"label", "amount", "direction", "date", "was": {the item as you last read it}}`; 409 if it changed since |
 | `POST /api/v1/expected/{id}/status` | write | `{"status": "open" \| "done"}` |
 | `GET /api/v1/debts` | read | |
 | `GET /api/v1/investments` | read | Balances, changes and the total by date (docs: Money > Investments) |

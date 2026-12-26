@@ -113,7 +113,7 @@ def save(m: Member, budget: Budget, action: str, row_id: str | None = None) -> N
     repo.save_budget(m.conn, m.hid, budget, user_id=m.user_id, action=action, row_id=row_id)
 
 
-UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Marked paid', 'row.status': 'Marked',
+UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Released', 'row.done': 'Marked paid', 'row.status': 'Marked',
               'row.note': 'Note on', 'row.labels': 'Labels on', 'row.move': 'Moved', 'row.undo': 'Undid the change to',
               'series.edit': 'Changed', 'series.status': 'Status of', 'series.seasonal': 'Seasonal amounts for',
               'series.details': 'Changed', 'row.charge': 'Charged to a card:', 'row.uncharge': 'Took back the card '
@@ -121,17 +121,29 @@ UNDO_VERBS = {'row.change': 'Changed', 'row.remove': 'Skipped', 'row.done': 'Mar
               'card.sent': 'Marked the transfer to the card as sent',
               'card.unsent': 'Took back the transfer to the card',
               'series.fund': 'Sinking fund for', 'series.fund.release': 'Gave back the leftover of',
-              'row.hold_by': 'Latest date of', 'row.pay_now': 'Pay now:'}
+              'row.hold_by': 'Latest date of', 'row.pay_now': 'Made a bill due today:',
+              'expected.edit': 'Changed', 'expected.charge': 'Charged to a card:'}
+
+
+def done_verb(money_in: bool) -> str:
+    return 'Marked received:' if money_in else 'Marked paid:'
 
 
 def undo_label(action: str, b: Budget, row_id: str | None) -> str:
     """What the Undo note says: "Changed Rent, Mar 1"."""
     if action.startswith('rows.bulk.'):
-        return {'change': 'Changed', 'remove': 'Skipped', 'done': 'Marked paid', 'status': 'Marked'}.get(
+        return {'change': 'Changed', 'remove': 'Released', 'done': 'Marked paid', 'status': 'Marked'}.get(
             action.rsplit('.', 1)[1], 'Changed') + ' the chosen rows'
     verb = UNDO_VERBS.get(action, 'Changed')
+    item = next((e for e in b.expected if e.id == row_id), None)
+    if item is not None:
+        if action == 'expected.status':
+            verb = 'Opened again:' if item.status == 'open' else done_verb(item.direction == 'in')
+        return '%s %s' % (verb, item.label)
     row = next((r for r in b.rows if r.id == row_id), None) if row_id else None
     if row is not None:
+        if row.kind is Kind.INCOME:          # money in is received or won't come in, never paid or released
+            verb = {'row.done': done_verb(True), 'row.remove': 'Won\'t come in:'}.get(action, verb)
         return '%s %s, %s %d' % (verb, row.name, row.due_date.strftime('%b'), row.due_date.day)
     s = b.series_by_id().get(row_id or '')
     return '%s %s' % (verb, s.name) if s else verb
@@ -165,10 +177,10 @@ def edit(m: Member, action: str, fn: Callable[[Budget], Budget], row_id: str | N
     return b
 
 
-def to_trash(m: Member, action: str, item_id: str,
-             delete: Callable[[Budget], tuple[Budget, trash_mod.Trashed]]) -> dict[str, Any]:
+def to_trash(m: Member, action: str, item_id: str, delete: Callable[[Budget], tuple[Budget, trash_mod.Trashed]],
+             verb: Callable[[trash_mod.Trashed], str] = lambda t: 'Deleted') -> dict[str, Any]:
     """Delete something into the Trash (D-109), in one transaction with the budget edit; entries older than
-    TRASH_DAYS days go for good first. The page is offered Undo (restore)."""
+    TRASH_DAYS days go for good first. The page is offered Undo (restore), named with `verb`."""
     got: list[trash_mod.Trashed] = []
 
     def fn(b: Budget) -> Budget:
@@ -182,7 +194,7 @@ def to_trash(m: Member, action: str, item_id: str,
         repo.purge_trash(m.conn, m.hid, today=m.today)
         edit(m, action, fn, item_id)
         tid = repo.add_trash(m.conn, m.hid, got[0], deleted_on=m.today, by_user=m.auth.user.username)
-    set_undo_headers(m, label='Deleted %s' % got[0].name, trash_id=tid)
+    set_undo_headers(m, label='%s %s' % (verb(got[0]), got[0].name), trash_id=tid)
     return {'ok': True, 'trash_id': tid}
 
 
@@ -341,11 +353,13 @@ def put_celebrate(body: CelebrateBody, m: Editor) -> dict[str, Any]:
 # ---------------------------------------------------------------- weekly check-in (Home)
 
 CHANGE_WORDS = {
-    'row.change': 'changed the amount of', 'row.remove': 'removed', 'row.undo': 'undid a change to',
+    'row.change': 'changed the amount of', 'row.remove': 'released', 'row.done': 'marked already paid:',
+    'row.charge': 'charged to a card:', 'row.uncharge': 'took back the card charge on', 'row.undo': 'undid a change to',
     'row.status': 'marked', 'row.add': 'added', 'row.move': 'moved', 'row.note': 'wrote a note on',
     'row.hold_by': 'changed the latest date of', 'row.pay_now': 'moved a hold to today:',
     'rows.bulk.change': 'changed several rows',
-    'rows.bulk.remove': 'removed several rows', 'rows.bulk.status': 'marked several rows',
+    'rows.bulk.remove': 'released several rows', 'rows.bulk.done': 'marked several rows already paid',
+    'rows.bulk.status': 'marked several rows',
     'series.add': 'added', 'series.edit': 'changed', 'series.delete': 'deleted',
     'series.status': 'changed the status of',
     'series.seasonal': 'set seasonal amounts for', 'series.amount': 'changed the amount of',
@@ -362,7 +376,8 @@ CHANGE_WORDS = {
     'expected.add': 'added an expected item', 'expected.status': 'marked an expected item',
     'settings.save': 'changed the settings', 'notes.save': 'edited the notes', 'checkin.done': 'checked in',
     'goals.save': 'changed the goals', 'settings.celebrate': 'changed whether wins are shown',
-    'expected.edit': 'changed an expected item', 'expected.delete': 'deleted an expected item',
+    'expected.edit': 'changed an expected item', 'expected.delete': 'released an expected item',
+    'expected.charge': 'charged an expected item to a card:',
     'rule.pack': 'added rules from a pack',
     'rule.order': 'reordered the rules', 'settings.caps': 'changed the spending caps',
     'settings.groups': 'changed the report groups', 'card.categories': 'changed the card categories',
@@ -822,9 +837,35 @@ class ExpectedBody(Body):
     status: Literal['open', 'done'] = 'open'
 
 
+class ExpectedWas(Body):
+    """An expected item as the page showed it: an edit from an out-of-date page is refused (D-140)."""
+    label: Annotated[str, Field(max_length=200)]
+    amount: int
+    direction: Literal['in', 'out']
+    date: date
+    status: Literal['open', 'done'] = 'open'
+
+
+class ExpectedEditBody(ExpectedBody):
+    status: Literal['open', 'done'] | None = None      # type: ignore[assignment]   # left out: as it is
+    was: ExpectedWas | None = None
+
+
+def _expected(b: Budget, item_id: str, was: ExpectedWas | None) -> ExpectedItem:
+    e = next((x for x in b.expected if x.id == item_id), None)
+    if e is None:
+        raise ApiError(404, 'not_found', 'Not found.')
+    if was is not None and (e.label, e.amount, e.direction, e.date, e.status) != (
+            was.label, was.amount, was.direction, was.date, was.status):
+        raise ApiError(409, 'stale', 'This expected item changed since the page was loaded, so nothing was saved. '
+                       'Check it and try again.')
+    return e
+
+
 @router.get('/expected')
 def expected_list(m: Viewer) -> dict[str, Any]:
-    return {'items': [views.expected(e) for e in load(m).expected]}
+    b = load(m)
+    return {'items': [views.expected(e) for e in b.expected], 'credit_cards': views.credit_cards(b)}
 
 
 @router.post('/expected')
@@ -836,19 +877,19 @@ def expected_add(body: ExpectedBody, m: Editor) -> dict[str, Any]:
 
 
 @router.put('/expected/{item_id}')
-def expected_edit(item_id: str, body: ExpectedBody, m: Editor) -> dict[str, Any]:
-    item = ExpectedItem(item_id, body.label, body.amount, body.direction, body.date, body.status)
-
+def expected_edit(item_id: str, body: ExpectedEditBody, m: Editor) -> dict[str, Any]:
     def fn(b: Budget) -> Budget:
-        need(any(e.id == item_id for e in b.expected))
+        now = _expected(b, item_id, body.was)
+        item = ExpectedItem(item_id, body.label, body.amount, body.direction, body.date, body.status or now.status)
         return replace(b, expected=tuple(item if e.id == item_id else e for e in b.expected))
-    edit(m, 'expected.edit', fn, item_id)
+    edit(m, 'expected.edit', fn, item_id, undo=True)
     return {'ok': True}
 
 
 @router.delete('/expected/{item_id}')
 def expected_delete(item_id: str, m: Editor) -> dict[str, Any]:
-    return to_trash(m, 'expected.delete', item_id, lambda b: trash_mod.delete_expected(b, item_id))
+    return to_trash(m, 'expected.delete', item_id, lambda b: trash_mod.delete_expected(b, item_id),
+                    lambda t: 'Won\'t come in:' if t.expected and t.expected.direction == 'in' else 'Released')
 
 
 class ExpectedStatusBody(Body):
@@ -858,11 +899,33 @@ class ExpectedStatusBody(Body):
 @router.post('/expected/{item_id}/status')
 def expected_status(item_id: str, body: ExpectedStatusBody, m: Contributor) -> dict[str, Any]:
     """The only expected-item change a contributor can make."""
-    try:
-        repo.set_expected_status(m.conn, m.hid, item_id, body.status, user_id=m.user_id)
-    except KeyError:
-        raise ApiError(404, 'not_found', 'Not found.') from None
+    def fn(b: Budget) -> Budget:
+        now = _expected(b, item_id, None)
+        return replace(b, expected=tuple(replace(now, status=body.status) if e.id == item_id else e
+                                         for e in b.expected))
+    edit(m, 'expected.status', fn, item_id, undo=True)
     return {'ok': True}
+
+
+class ExpectedChargeBody(Body):
+    card: Annotated[str, Field(min_length=1, max_length=40)]
+    amount: Annotated[int, Field(gt=0, le=MAX_CENTS)]
+    was: ExpectedWas
+
+
+@router.post('/expected/{item_id}/charge')
+def expected_charge(item_id: str, body: ExpectedChargeBody, m: Editor) -> dict[str, Any]:
+    """Charged to credit card (D-140): the item becomes a one-off spending row on its date and `amount` of it goes
+    into the card's bucket; what is left stays on the row."""
+    row_id = new_id('row', body.was.label)
+    charge_id = new_id('charge', 'charge ' + row_id)
+
+    def fn(b: Budget) -> Budget:
+        e = _expected(b, item_id, body.was)
+        return core(lambda: cardbucket.charge_expected(b, e.id, body.card, body.amount, on=m.today,
+                                                       by=m.auth.user.username, row_id=row_id, charge_id=charge_id))
+    edit(m, 'expected.charge', fn, row_id, undo=True)
+    return {'ok': True, 'id': charge_id, 'row_id': row_id}
 
 
 # ---------------------------------------------------------------- series

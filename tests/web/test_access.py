@@ -27,6 +27,7 @@ ROLES = {
     ('POST', '/milestones/seen'): 'contributor', ('PUT', '/celebrate'): 'editor',
     ('GET', '/expected'): 'viewer', ('POST', '/expected'): 'editor', ('PUT', '/expected/{item_id}'): 'editor',
     ('DELETE', '/expected/{item_id}'): 'editor', ('POST', '/expected/{item_id}/status'): 'contributor',
+    ('POST', '/expected/{item_id}/charge'): 'editor',
     ('GET', '/series'): 'viewer', ('POST', '/series'): 'editor', ('PUT', '/series/{series_id}'): 'editor',
     ('DELETE', '/series/{series_id}'): 'editor', ('POST', '/series/{series_id}/status'): 'contributor',
     ('POST', '/series/{series_id}/seasonal'): 'editor', ('GET', '/series/{series_id}/suggest'): 'viewer',
@@ -200,6 +201,7 @@ def test_contributor_can_mark_but_not_edit(people, admin):
     assert c.api('POST', '/expected/%s/status' % eid, {'status': 'done', 'amount': 1}).status_code == 400
     assert c.api('PUT', '/expected/%s' % eid, {'label': 'X', 'amount': 1, 'direction': 'in',
                                                 'date': '2029-03-08'}).status_code == 403
+    assert c.api('DELETE', '/expected/%s' % eid).status_code == 403
     assert people['viewer'].api('POST', '/rows/%s/status' % rid, {'status': 'none'}).status_code == 403
 
 

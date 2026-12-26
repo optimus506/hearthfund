@@ -234,7 +234,8 @@ def evaluate(budget: Budget, forecast: Forecast, *, today: date, recent: Applied
 
     for r in sorted((r for r in budget.rows if hold_late(r, today)), key=lambda r: (r.hold_by, r.id)):
         out.append(Alert('hold_late', Severity.WARN, 'The hold %s (%s left) was to be used by %s. Release it to '
-                         'put the money back, or pay it now.' % (r.name, fmt(r.amount), _d(r.hold_by or today)),
+                         'put the money back, or make it a bill due today.'
+                         % (r.name, fmt(r.amount), _d(r.hold_by or today)),
                          r.id))
     for r in unscheduled(budget, today=today):
         out.append(Alert('unscheduled', Severity.WARN, '%s (%d/%d, %s) is due within %d days and not scheduled.'
@@ -253,8 +254,10 @@ def evaluate(budget: Budget, forecast: Forecast, *, today: date, recent: Applied
     late = today - timedelta(days=a.expected_grace_days)
     for e in budget.expected:
         if e.status == 'open' and e.date < late:
-            out.append(Alert('expected_late', Severity.INFO, '%s was expected on %s and has not posted. Mark it done '
-                             'if it went through.' % (e.label, _d(e.date)), data=(('expected', e.id),)))
+            out.append(Alert('expected_late', Severity.INFO, '%s was expected on %s and has not posted. Mark it '
+                             'already %s if it went through.'
+                             % (e.label, _d(e.date), 'received' if e.direction == 'in' else 'paid'),
+                             data=(('expected', e.id),)))
     # imported here: debtcheck needs payoff, which needs the ledger, which this module is imported by
     from . import debtcheck
     old = debtcheck.due(budget, today)

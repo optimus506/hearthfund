@@ -54,8 +54,8 @@ loadSummary();
 // budget vs actual (D-123): one row per recurring item, a column per month; each cell is what was paid with
 // the budget under it, flagged when it is off by more than the variance setting
 const KIND = { income: 'Pay', bill: 'Bills', spending: 'Spending' };
-const FLAG = { open: 'not finished', changed: 'amount changed by hand', removed: "marked won't be paid",
-  no_record: 'marked paid, no bank record', shared: 'one bank posting paid several rows; split by amount' };
+const FLAG = { open: 'not finished', changed: 'amount changed by hand', removed: 'released',
+  no_record: 'marked already paid, no bank record', shared: 'one bank posting paid several rows; split by amount' };
 function bvaCell(c, kind) {
   if (!c.rows) return el('td', { class: 'r muted', text: '—' });
   const bad = kind === 'income' ? c.verdict === 'under' : c.verdict === 'over' || c.verdict === 'under';

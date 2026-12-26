@@ -345,7 +345,7 @@ def op_what_if(c: Caller, items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def op_expected(c: Caller) -> dict[str, Any]:
-    return hh.expected_list(c.m)
+    return {'items': hh.expected_list(c.m)['items']}
 
 
 def op_add_expected(c: Caller, label: str, amount: int, direction: str, date: str) -> dict[str, Any]:
@@ -353,6 +353,16 @@ def op_add_expected(c: Caller, label: str, amount: int, direction: str, date: st
     body = hh.ExpectedBody(label=label, amount=amount, direction=direction, date=date)  # type: ignore[arg-type]
     with c.writing():
         return hh.expected_add(body, c.m)
+
+
+def op_edit_expected(c: Caller, item_id: str, was: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    """Change an expected item: `was` is the item as last read (409 when it changed since), `fields` what to change."""
+    require(c, 'editor')
+    old = {k: v for k, v in was.items() if k != 'id'}
+    body = hh.ExpectedEditBody.model_validate({**{k: v for k, v in old.items() if k != 'status'},
+                                               **{k: v for k, v in fields.items() if v is not None}, 'was': old})
+    with c.writing():
+        return hh.expected_edit(item_id, body, c.m)
 
 
 def op_expected_status(c: Caller, item_id: str, status: str) -> dict[str, Any]:
@@ -1109,6 +1119,16 @@ def expected_add(body: hh.ExpectedBody, c: Writer) -> dict[str, Any]:
     return op_add_expected(c, body.label, body.amount, body.direction, body.date.isoformat())
 
 
+class EditExpected(hh.ExpectedEditBody):
+    was: hh.ExpectedWas      # required here: what you last read
+
+
+@router.put('/expected/{item_id}', summary='Change an expected item; refused if it changed since you read it')
+def expected_edit(item_id: str, body: EditExpected, c: Writer) -> dict[str, Any]:
+    with c.writing():
+        return hh.expected_edit(item_id, body, c.m)
+
+
 @router.post('/expected/{item_id}/status', summary='Mark an expected item open or done')
 def expected_status(item_id: str, body: hh.ExpectedStatusBody, c: Marker) -> dict[str, Any]:
     return op_expected_status(c, item_id, body.status)
@@ -1270,7 +1290,7 @@ def row_change(row_id: str, body: ChangeRow, c: Writer) -> dict[str, Any]:
     return op_change_row(c, row_id, body.amount, body.expected_amount)
 
 
-@router.post('/rows/{row_id}/remove', summary='Remove an open row (it will not happen); undo brings it back')
+@router.post('/rows/{row_id}/remove', summary='Release an open row (it will not happen); undo brings it back')
 def row_remove(row_id: str, body: RemoveRow, c: Writer) -> dict[str, Any]:
     return op_remove_row(c, row_id, body.expected_amount)
 
@@ -1281,7 +1301,7 @@ def row_done(row_id: str, body: RemoveRow, c: Writer) -> dict[str, Any]:
     return op_mark_row_done(c, row_id, body.expected_amount)
 
 
-@router.post('/rows/{row_id}/undo', summary='Undo a row\'s Remove, Already paid or Change')
+@router.post('/rows/{row_id}/undo', summary='Undo a row\'s Release, Already paid or Change')
 def row_undo(row_id: str, c: Writer) -> dict[str, Any]:
     return op_undo_row(c, row_id)
 

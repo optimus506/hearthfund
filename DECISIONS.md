@@ -1723,3 +1723,32 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 - **Alternatives:** scenes behind the whole page: something would move behind headings and links. Pictures or video: heavy, and
   they cannot follow day and night or be stilled. Writing the last household to the database on every page view: a
   write for each read.
+
+## D-138 The raining code scene draws its own signs (2026-12-25)
+- **Decision:** The Raining code theme names a new scene, `code`: columns of signs that fall beside the page. The signs are stroke
+  shapes in `scene.js`, not text, and none is a digit.
+- **Why:** the user asked for the theme. Not every device has a Japanese font, and one without it would rain empty boxes. No
+  digits for the reason the ledger scene has none: nothing beside a budget should look like one of its figures.
+- **Alternatives:** a canvas redrawn on every frame: it would not stop with the Still setting or the device's wish for less
+  motion the way the CSS animations of the other scenes do. A bundled font: a file to load and a license for a decoration.
+
+## D-139 One set of words for closing a row (2026-12-25)
+- **Decision:** Bills, budget lines, holds and expected items share the actions Save, Already paid, Release and Cancel, in that
+  order. Money in says Already received and Won't come in. Release asks nothing first. A hold adds only its date to
+  use it by and "Make it a bill due today" (D-127 called it Pay now). A row with a changed amount offers Undo and Change; Undo is
+  off, with the reason, while part of the row is on a card.
+- **Why:** the same action had two names, so holds and bills looked like different features. Undo is on the row and in the note
+  after each change, so a question before Release only slowed people down. The bulk actions still ask, since they
+  touch many rows.
+- **Alternatives:** keeping "All spent" for holds: it says nothing a bill's "Already paid" does not. The API keeps its names
+  (`remove`, `done`, `pay-now`): renaming them would break what 1.x promises.
+
+## D-140 Expected items work like the other rows, and stay their own type (2026-12-25)
+- **Decision:** An expected item opens in the same editor on Bills and on Plan. An edit sends the item as the page showed it and is
+  refused when it changed since; tokens must send it, the page API takes it when given. Charging one to a card turns it into a
+  one-off spending row on the same date and charges that row, in one save with one Undo. Release puts it in the Trash.
+  Contributors can still only mark it already paid or open.
+- **Why:** fixing a typo meant deleting the item and adding it again. A charge needs a ledger row to split and to give back to;
+  making that row keeps one kind of charge, and as the item is gone the forecast counts the money once.
+- **Alternatives:** charging the item itself: buckets, card payments and undo would all need a second kind of parent. Making every
+  expected item a row: it would lose the match by amount alone when its posting arrives.
