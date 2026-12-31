@@ -143,7 +143,7 @@ def cmd_create_admin(a: argparse.Namespace) -> int:
         except ValueError as e:                 # short, common or the username (D-117)
             raise SystemExit(str(e)) from None
         repo.audit(conn, household_id=None, user_id=u.id, action='password.reset.cli')
-        print('Password reset; that user\'s sessions were signed out.')
+        print('Password reset; that user\'s sessions were signed out and their passkeys removed.')
         return 0
     try:
         uid, hid = users.create_first_admin(conn, a.username, password, a.household)
@@ -170,6 +170,23 @@ def cmd_disable_2fa(a: argparse.Namespace) -> int:
     repo.audit(conn, household_id=None, user_id=None, action='2fa.reset.cli', row_id=str(u.id))
     print('Two-factor sign-in is off for %s; their sessions were signed out. They sign in with the password and '
           'can set it up again under Account.' % u.username)
+    return 0
+
+
+def cmd_remove_passkeys(a: argparse.Namespace) -> int:
+    from hbudget.db import passkeys, repo, users
+    conn = _conn()
+    u = users.get_user_by_name(conn, a.username)
+    if u is None:
+        raise SystemExit('No user %r.' % a.username)
+    n = passkeys.remove_all(conn, u.id)
+    if not n:
+        print('%s has no passkeys.' % u.username)
+        return 0
+    users.delete_user_sessions(conn, u.id)
+    repo.audit(conn, household_id=None, user_id=None, action='passkey.reset.cli', row_id=str(u.id))
+    print('Removed the passkeys of %s (%d); their sessions were signed out. They sign in with the password.'
+          % (u.username, n))
     return 0
 
 
@@ -463,6 +480,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser('disable-2fa', help='turn off two-factor sign-in for a user who lost their phone')
     s.add_argument('username')
     s.set_defaults(fn=cmd_disable_2fa)
+    s = sub.add_parser('remove-passkeys', help='remove the passkeys of a user who lost a device')
+    s.add_argument('username')
+    s.set_defaults(fn=cmd_remove_passkeys)
     s = sub.add_parser('demo', help='create a household with fake demo data')
     s.add_argument('--household', default='Demo household')
     s.set_defaults(fn=cmd_demo)

@@ -239,15 +239,19 @@ def test_other_households_ids_are_not_found(admin, app, tmp_path):
 
 ADMIN_ROUTES = {('GET', '/overview'), ('GET', '/system'), ('POST', '/users'), ('POST', '/users/{user_id}/disabled'),
                 ('POST', '/users/{user_id}/admin'), ('POST', '/users/{user_id}/password'),
-                ('POST', '/users/{user_id}/2fa/reset'), ('POST', '/households'),
+                ('POST', '/users/{user_id}/2fa/reset'), ('POST', '/users/{user_id}/passkeys/reset'),
+                ('POST', '/households'),
                 ('POST', '/households/{hid}/owner')}
 PUBLIC = {('GET', '/login'), ('POST', '/login'), ('GET', '/setup'), ('POST', '/setup'), ('POST', '/logout'),
           ('GET', '/healthz'), ('GET', '/'), ('GET', '/about'), ('GET', '/offline'), ('GET', '/sw.js'),
-          ('GET', '/login/code'), ('POST', '/login/code')}      # the code step: no session yet (D-095)
+          ('GET', '/login/code'), ('POST', '/login/code'),      # the code step: no session yet (D-095)
+          ('POST', '/login/passkey/start'), ('POST', '/login/passkey/finish')}
 SIGNED_IN = {('GET', '/logout'), ('GET', '/account'), ('POST', '/account/password'), ('GET', '/switch'),
              ('GET', '/admin'), ('GET', '/h/{hid}'), ('GET', '/account/2fa'), ('POST', '/account/2fa/start'),
              ('POST', '/account/2fa/cancel'), ('POST', '/account/2fa/confirm'), ('POST', '/account/2fa/codes'),
              ('POST', '/account/2fa/off'), ('GET', '/api/whats-new'), ('POST', '/api/whats-new/seen'),
+             ('GET', '/account/passkeys'), ('POST', '/account/passkeys/start'), ('POST', '/account/passkeys/finish'),
+             ('DELETE', '/account/passkeys/{passkey_id}'),
              # themes: each user's own (tests/web/test_themes.py)
              ('GET', '/account/themes'), ('GET', '/account/theme.css'), ('GET', '/account/themes/guide'),
              ('GET', '/account/themes/{theme_id}/theme.json'), ('GET', '/api/themes'), ('POST', '/api/themes'),
@@ -300,5 +304,5 @@ def test_admin_api_is_for_admins_only(people, app):
         assert r.status_code not in (401, 403), (method, path, r.status_code)
     # signed-in pages for an anonymous visitor redirect to /login
     anon = Client(app)
-    for path in ('/account', '/account/2fa', '/admin', '/logout', '/h/1'):
+    for path in ('/account', '/account/2fa', '/account/passkeys', '/admin', '/logout', '/h/1'):
         assert anon.get(path, follow_redirects=False).headers['location'] == '/login'

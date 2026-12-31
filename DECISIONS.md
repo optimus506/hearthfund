@@ -1759,3 +1759,32 @@ tracker; those issues are not public, and the public tracker numbers its issues 
   search looks inside a folded bucket.
 - **Why:** with thirty purchases on a card, the first bill was several screens down. The total is what is acted on.
 - **Alternatives:** always folded: hides two or three items for no gain. Moving buckets under the bills: they count first.
+
+## D-142 A Change remembers the card charges made before it (2026-12-31)
+- **Decision:** when Change keeps a row's amount for Undo, the row also keeps the ids of the card charges already taken off it
+  (`charges_at_change`, migration 0036). Taking one of those back raises the kept amount as well as the row's.
+  Undo takes off what charges made after the Change took, when they are paid already (open ones must be taken back first). It
+  refuses if that is more than the kept amount.
+- **Why:** charge, change, take the charge back, then Undo lost the charged money. Which came first cannot be told from the
+  amounts, so rows changed before this stay as they were.
+- **Alternatives:** a mark on the charge: a Change would then edit items a reconciliation cleared, and block that
+  reconciliation's undo.
+
+## D-143 Sign-in with passkeys, optional, next to the password (2026-12-31)
+- **Decision:** a person can add passkeys under Account and sign in with one, with no username, password or code. The password
+  and two-factor sign-in stay as they are.
+  - **It counts as both steps.** The device must check the person (user verification is required), so it is something they
+    have and something they are or know. `HBUDGET_REQUIRE_2FA` still wants a code set up, as the password still opens the account.
+  - **Adding one asks for the password, and a code from a two-factor user**, as every new way in does (D-095). Not with a
+    temporary password: whoever handed it out could add their own passkey and keep it (D-117). Removing one asks for nothing.
+  - **A reset closes it.** When an admin or the command line resets a password, the passkeys go too; a person changing their
+    own password keeps them. For a lost device an admin can remove them, or `hbudget remove-passkeys` on the server.
+  - **Bound to the host name** it was made at. Offered only over HTTPS (or localhost) at a name, and the button shows only
+    when someone has a passkey for that name. The origin must be one the CSRF check allows, and frames are refused.
+  - **A question is answered once**, within 5 minutes, by the browser that asked. A device counter that goes back is refused.
+    Refusals all say the same and count towards the address's back-off, which does not hold back the password.
+  - **One new dependency, `fido2`** (Yubico, BSD): it needs only `cryptography`, which the app has. Loaded when a passkey is
+    used, not at start.
+- **Why:** sessions end after 12 idle hours, so on a phone signing in is a daily chore; and a passkey cannot be phished.
+- **Alternatives:** `webauthn` (four more packages); checking the signatures ourselves (not something to write by hand); passkeys
+  only as a second step after the password (slower than today); removing the password (a lost device would lock people out).

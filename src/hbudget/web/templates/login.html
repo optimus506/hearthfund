@@ -6,4 +6,9 @@
   <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
   <div><button class="btn primary" type="submit">Sign in</button></div>
 </form>
+{% if passkeys %}<div id="pkBox" class="field" hidden>
+  <div><button class="btn" type="button" id="pkSignIn">Sign in with a passkey</button></div>
+  <p class="msg err" id="pkMsg" role="alert" hidden></p>
+</div>{% endif %}
 {% endblock %}
+{% block scripts %}{% if passkeys %}<script type="module" src="{{ static }}/js/login.js"></script>{% endif %}{% endblock %}

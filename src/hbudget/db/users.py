@@ -222,7 +222,8 @@ def list_users(conn: sqlite3.Connection) -> list[User]:
 
 def set_password(conn: sqlite3.Connection, user_id: int, password: str, *, keep_token: str | None = None,
                  must_change: bool = False, now: datetime | None = None) -> None:
-    """New password; every session of the user is deleted except `keep_token` (a self-service change).
+    """New password; every session of the user is deleted except `keep_token` (a self-service change);
+    without one it is a reset, and the user's passkeys go too.
     `must_change`: the password is temporary, set by an admin (D-117); a user's own choice clears that."""
     row = conn.execute('SELECT username FROM users WHERE id = ?', (user_id,)).fetchone()
     if row is None:
@@ -235,6 +236,9 @@ def set_password(conn: sqlite3.Connection, user_id: int, password: str, *, keep_
             raise KeyError(user_id)
         delete_user_sessions(conn, user_id, except_token=keep_token)
         conn.execute('DELETE FROM login_challenges WHERE user_id = ?', (user_id,))   # a half-done sign-in (D-095)
+        if keep_token is None:          # a reset by someone else: no older way in stays open (D-143)
+            conn.execute('DELETE FROM passkeys WHERE user_id = ?', (user_id,))
+            conn.execute('DELETE FROM passkey_challenges WHERE user_id = ?', (user_id,))
 
 
 def set_disabled(conn: sqlite3.Connection, user_id: int, disabled: bool) -> None:
@@ -395,5 +399,6 @@ def purge(conn: sqlite3.Connection, *, now: datetime | None = None) -> dict[str,
         attempts = conn.execute('DELETE FROM login_attempts WHERE at < ?', (_iso(t - ATTEMPT_RETENTION),)).rowcount
         backoff = conn.execute('DELETE FROM login_backoff WHERE reject_until < ?', (_iso(t - WINDOW),)).rowcount
         conn.execute('DELETE FROM login_challenges WHERE expires_at <= ?', (_iso(t),))
+        conn.execute('DELETE FROM passkey_challenges WHERE expires_at <= ?', (_iso(t),))
         conn.execute('DELETE FROM code_failures WHERE at < ?', (_iso(t - ATTEMPT_RETENTION),))
     return {'sessions': sessions, 'login_attempts': attempts, 'login_backoff': backoff}

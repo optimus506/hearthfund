@@ -547,3 +547,16 @@ def test_rows_kept_from_before_card_charges_load_without_one() -> None:
     del rec['charge_json']
     assert row_from(rec).charge is None
     assert row_from({**rec, 'charge_json': ''}).charge is None
+
+
+def test_rows_keep_the_charges_made_before_a_change() -> None:
+    """charges_at_change is stored (D-142); a record saved before migration 0036 has none."""
+    from factories import D, row
+    from hbudget.db.repo import row_from, row_rec
+    r = row('x', 'X', 100, D(2029, 3, 1), amount_was=200, charges_at_change=('c1', 'c2'))
+    rec = row_rec(r)
+    assert row_from(rec) == r
+    none = replace(r, charges_at_change=())                # changed with nothing charged: not the same as unknown
+    assert row_from(row_rec(none)) == none
+    del rec['charges_at_change_json']
+    assert row_from(rec) == replace(r, charges_at_change=None)

@@ -180,6 +180,9 @@ can be reached from outside your home. Lost the phone and the recovery codes? An
 page, or on the server: `docker compose exec app hbudget disable-2fa USERNAME`. `HBUDGET_REQUIRE_2FA=1` in `.env`
 makes everyone set it up.
 
+**Passkeys.** Under **Account > Passkeys** each person can add a passkey and then sign in with a fingerprint, face or screen
+lock. Optional; the password keeps working. It needs HTTPS and a name (not an IP address) in the address bar.
+
 ## Command line
 
 ```sh

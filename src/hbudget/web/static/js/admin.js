@@ -7,7 +7,7 @@ const A = (method, path, body) => apiCode(method, '/api/admin' + path, body, { a
 async function load() {
   const { users, households, audit } = await A('GET', '/overview');
   $('users').replaceChildren(table(['User', 'Admin', 'Status', ''], users.map((u) => el('tr', {},
-    el('td', { text: u.username }), el('td', { text: u.is_admin ? 'yes' : '' }), el('td', { text: (u.disabled ? 'disabled' : 'active') + (u.two_factor ? ' · 2FA' : '') + (u.must_change ? ' · temporary password' : '') }),
+    el('td', { text: u.username }), el('td', { text: u.is_admin ? 'yes' : '' }), el('td', { text: (u.disabled ? 'disabled' : 'active') + (u.two_factor ? ' · 2FA' : '') + (u.passkeys ? ' · ' + u.passkeys + (u.passkeys === 1 ? ' passkey' : ' passkeys') : '') + (u.must_change ? ' · temporary password' : '') }),
     el('td', { class: 'actions' }, el('div', { class: 'row-actions' },
       el('button', { class: 'btn', type: 'button', text: u.disabled ? 'Enable' : 'Disable', onclick: () => A('POST', '/users/' + u.id + '/disabled', { disabled: !u.disabled }).then(load, (e) => say(msg, e.message, 'err')) }),
       el('button', { class: 'btn', type: 'button', text: 'Reset password', onclick: async () => {
@@ -16,12 +16,15 @@ async function load() {
         try {
           const r = await A('POST', '/users/' + u.id + '/password', p ? { password: p } : { generate: true });
           showMade(u.username, r.password);
-          say(msg, 'Password reset; their sessions were signed out. Access tokens they made still work: if the account may have been misused, revoke them under More > API access in each household.', 'ok');
+          say(msg, 'Password reset; their sessions were signed out and their passkeys removed. Access tokens they made still work: if the account may have been misused, revoke them under More > API access in each household.', 'ok');
           await load();
         } catch (e) { say(msg, e.message, 'err'); }
       } }),
       u.two_factor ? el('button', { class: 'btn', type: 'button', text: 'Reset 2FA', onclick: (ev) => {
         if (arm(ev.currentTarget, 'Turn off 2FA for ' + u.username + '?')) A('POST', '/users/' + u.id + '/2fa/reset', {}).then(() => { say(msg, 'Two-factor sign-in is off for ' + u.username + '; their sessions were signed out.', 'ok'); return load(); }, (e) => say(msg, e.message, 'err'));
+      } }) : null,
+      u.passkeys ? el('button', { class: 'btn', type: 'button', text: 'Remove passkeys', onclick: (ev) => {
+        if (arm(ev.currentTarget, 'Remove passkeys of ' + u.username + '?')) A('POST', '/users/' + u.id + '/passkeys/reset', {}).then(() => { say(msg, 'The passkeys of ' + u.username + ' are removed; their sessions were signed out.', 'ok'); return load(); }, (e) => say(msg, e.message, 'err'));
       } }) : null))))));
   $('households').replaceChildren(table(['Household', 'Members', ''], households.map((h) => el('tr', {},
     el('td', {}, el('a', { href: '/h/' + h.id, text: h.name })), el('td', { class: 'num', text: String(h.members) }),

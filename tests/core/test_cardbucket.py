@@ -104,3 +104,67 @@ def test_the_forecast_counts_the_bucket_now_and_pay_periods_leave_it_out() -> No
     p0 = paydays.periods(b, after, today=TODAY)[0]
     assert {r.id for r in p0.rows} == {'grocery'}                                    # lawn is used up, c1 in a bucket
     assert p0.transfers == ()
+
+
+def test_undo_of_a_change_counts_a_charge_taken_back_since() -> None:
+    """The charge came off the row before Change kept its amount, so taking it back raises that amount too (D-142)."""
+    b = cb.charge(household(), 'grocery', 'blue', 8000, on=TODAY, by='sam', item_id='c1')
+    b = ledger.change_amount(b, 'grocery', 0)
+    b = cb.uncharge(b, 'c1')
+    r = by(b)['grocery']
+    assert (r.amount, r.amount_was, r.charges_at_change) == (8000, 25000, ())
+    assert by(ledger.undo_change(b, 'grocery')) == by(replace(household(), rows=tuple(
+        replace(x, overridden=True) if x.id == 'grocery' else x for x in household().rows)))
+
+
+def test_undo_of_a_change_leaves_out_a_charge_made_after_it() -> None:
+    b = ledger.change_amount(household(), 'grocery', 15000)
+    b = cb.uncharge(cb.charge(b, 'grocery', 'blue', 8000, on=TODAY, by='sam', item_id='c1'), 'c1')
+    assert by(b)['grocery'].amount == 15000
+    assert by(ledger.undo_change(b, 'grocery'))['grocery'].amount == 25000
+
+
+@pytest.mark.parametrize('order', [('c1', 'c2'), ('c2', 'c1')])
+def test_undo_of_a_change_with_a_charge_on_each_side(order: tuple[str, str]) -> None:
+    b = cb.charge(household(), 'grocery', 'blue', 8000, on=TODAY, by='sam', item_id='c1')
+    b = ledger.change_amount(b, 'grocery', 10000)
+    b = ledger.change_amount(b, 'grocery', 9000)                    # a second Change keeps the first amount
+    b = cb.charge(b, 'grocery', 'blue', 3000, on=TODAY, by='sam', item_id='c2')
+    for i in order:
+        b = cb.uncharge(b, i)
+    assert by(b)['grocery'].amount == 17000
+    r = by(ledger.undo_change(b, 'grocery'))['grocery']
+    assert (r.amount, r.amount_was, r.charges_at_change) == (25000, None, None)
+
+
+def with_credit(cents: int) -> Budget:
+    return cb.add_credit(household(), 'blue', cents)
+
+
+def test_undo_of_a_change_keeps_a_charge_the_credit_paid_since() -> None:
+    b = ledger.change_amount(with_credit(8000), 'grocery', 15000)
+    b = cb.charge(b, 'grocery', 'blue', 8000, on=TODAY, by='sam', item_id='c1')
+    assert by(b)['c1'].state is RowState.CLEARED
+    b = ledger.undo_change(b, 'grocery')
+    assert by(b)['grocery'].amount == 17000                         # 250.00 less the 80.00 that is on the card
+    b = cb.uncharge(b, 'c1')
+    assert by(b)['grocery'].amount == 25000 and cb.credit_of(b, 'blue') == 8000
+
+
+def test_undo_of_a_change_does_not_take_off_an_earlier_paid_charge_again() -> None:
+    b = cb.charge(with_credit(8000), 'grocery', 'blue', 8000, on=TODAY, by='sam', item_id='c1')
+    b = ledger.change_amount(b, 'grocery', 10000)
+    assert by(ledger.undo_change(b, 'grocery'))['grocery'].amount == 17000
+    old = replace(b, rows=tuple(replace(r, charges_at_change=None) for r in b.rows))      # changed before 0036
+    assert by(ledger.undo_change(old, 'grocery'))['grocery'].amount == 17000
+
+
+def test_undo_of_a_change_when_the_charge_used_up_the_earlier_amount() -> None:
+    raised = ledger.change_amount(with_credit(40000), 'grocery', 50000)
+    b = ledger.undo_change(cb.charge(raised, 'grocery', 'blue', 25000, on=TODAY, by='', item_id='c1'), 'grocery')
+    r = by(b)['grocery']
+    assert (r.amount, r.state, r.cleared_on) == (0, RowState.CLEARED, TODAY)
+    r = by(cb.uncharge(b, 'c1'))['grocery']
+    assert (r.amount, r.state) == (25000, RowState.OPEN)
+    with pytest.raises(ValueError, match='more than the earlier amount'):
+        ledger.undo_change(cb.charge(raised, 'grocery', 'blue', 40000, on=TODAY, by='', item_id='c1'), 'grocery')

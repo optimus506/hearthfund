@@ -94,3 +94,29 @@ def test_a_reconciliation_ends_a_sent_transfer_and_undo_brings_it_back(admin: Cl
     rec = admin.api('GET', '/reconciliations').json()['reconciliations'][0]
     assert admin.api('POST', '/reconciliations/%s/undo' % rec['id'], {}).status_code == 200
     assert sent() == [(500, '2029-03-05')]
+
+
+def test_a_reconciliation_from_before_a_new_column_can_still_be_undone(admin: Client, app: Any, tmp_path: Any) -> None:
+    """The rows it kept lack `charges_at_change_json` (migration 0036): that is no change to them (D-142)."""
+    import json
+
+    from hbudget.db import connection
+    import_synthetic(admin)
+    app.state.clock = lambda: __import__('datetime').date(2029, 3, 12)
+    up = upload(admin, 'export.csv', (FIX / 'synthetic' / 'bank.csv').read_bytes()).json()
+    p = admin.api('POST', '/reconcile/preview', {'upload_id': up['id']}).json()
+    assert admin.api('POST', '/reconcile/apply', {'upload_id': up['id'], 'fingerprint': p['fingerprint'],
+                                                  'accept': {}}).status_code == 200
+    rec = admin.api('GET', '/reconciliations').json()['reconciliations'][0]
+    conn = connection.connect(tmp_path / 'hbudget.db')
+    row = conn.execute('SELECT result_json FROM reconciliations WHERE id = ?', (rec['id'],)).fetchone()
+    result = json.loads(row[0])
+    kept = [r for k in ('rows_before', 'rows_after', 'rows_added') for r in result['undo'][k]]
+    assert result['undo']['rows_after']
+    for r in kept:
+        del r['charges_at_change_json']
+    conn.execute('UPDATE reconciliations SET result_json = ? WHERE id = ?', (json.dumps(result), rec['id']))
+    conn.commit()
+    conn.close()
+    u = admin.api('POST', '/reconciliations/%s/undo' % rec['id'], {})
+    assert u.status_code == 200, u.text

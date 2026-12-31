@@ -438,7 +438,9 @@ def undo(m: Member, rec_id: str) -> dict[str, Any]:
                                            'so it cannot be undone. Fix the rows by hand.')
         b = load(m)
         now = {r.id: repo.row_rec(r) for r in b.rows}
-        moved = [x['name'] for x in (*data['rows_after'], *data.get('rows_added', ())) if now.get(x['id']) != x]
+        # through row_from: a record kept by an earlier release lacks the columns added since
+        moved = [x['name'] for x in (*data['rows_after'], *data.get('rows_added', ()))
+                 if now.get(x['id']) != repo.row_rec(repo.row_from(x))]
         if moved:
             raise ApiError(409, 'changed', 'These rows changed after the reconciliation: %s. Undo those changes '
                                            'first.' % ', '.join(sorted(set(moved))[:10]))

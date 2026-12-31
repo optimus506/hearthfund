@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request
 from pydantic import Field
 
 from hbudget import __version__, demo
-from hbudget.db import backup, migrate, repo, twofactor, users
+from hbudget.db import backup, migrate, passkeys, repo, twofactor, users
 from hbudget.web.deps import Admin, ApiError, Conn, second_factor, today_of
 from hbudget.web.routes.api_household import Body
 
@@ -26,8 +26,9 @@ def overview(conn: Conn, auth: Admin) -> dict[str, Any]:
         members = repo.list_members(conn, h.id)
         hh.append({'id': h.id, 'name': h.name, 'members': len(members),
                    'is_member': any(x.user_id == auth.user.id for x in members)})
+    keys = passkeys.counts(conn)
     return {'users': [{'id': u.id, 'username': u.username, 'is_admin': u.is_admin, 'disabled': u.disabled,
-                       'created_at': u.created_at, 'two_factor': u.two_factor,
+                       'created_at': u.created_at, 'two_factor': u.two_factor, 'passkeys': keys.get(u.id, 0),
                        'must_change': u.must_change} for u in users.list_users(conn)],
             'households': hh,
             'audit': [{'at': a['at'], 'user': a['username'], 'action': a['action'], 'row': a['row'],
@@ -162,7 +163,8 @@ class PasswordBody(Body):
 @router.post('/users/{user_id}/password')
 def reset_password(user_id: int, body: PasswordBody, request: Request, conn: Conn, auth: Admin) -> dict[str, Any]:
     """An admin reset: every session of that user is signed out, and the password is temporary (D-117): they
-    choose their own at the next sign-in (not when admins reset their own). `generate` as for a new user."""
+    choose their own at the next sign-in (not when admins reset their own), and their passkeys are removed
+    (D-143). `generate` as for a new user."""
     second_factor(request, conn, auth.user)
     _user(conn, user_id)
     password, made = _new_password(body.password, body.generate)
@@ -190,6 +192,19 @@ def reset_two_factor(user_id: int, request: Request, conn: Conn, auth: Admin) ->
         raise ApiError(400, 'invalid', 'Two-factor sign-in is not on for that user.')
     repo.audit(conn, household_id=None, user_id=auth.user.id, action='2fa.reset', row_id=str(user_id))
     return {'ok': True}
+
+
+@router.post('/users/{user_id}/passkeys/reset')
+def reset_passkeys(user_id: int, conn: Conn, auth: Admin) -> dict[str, Any]:
+    """A lost device (D-143): remove every passkey of that user and sign them out. It only takes access away, so no code
+    is asked; they sign in with the password."""
+    _user(conn, user_id)
+    n = passkeys.remove_all(conn, user_id)
+    if not n:
+        raise ApiError(400, 'invalid', 'That user has no passkeys.')
+    users.delete_user_sessions(conn, user_id, except_token=auth.token if user_id == auth.user.id else None)
+    repo.audit(conn, household_id=None, user_id=auth.user.id, action='passkey.reset', row_id=str(user_id))
+    return {'ok': True, 'removed': n}
 
 
 class NewHousehold(Body):

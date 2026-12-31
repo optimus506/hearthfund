@@ -309,7 +309,9 @@ def change_amount(budget: Budget, row_id: str, new_amount: Cents) -> Budget:
     r = _not_a_charge(_open(budget, row_id, 'change'), 'change')
     now = _sign(r.kind, new_amount)
     if r.amount_was is None:
-        r = replace(r, amount_was=r.amount, paid_at_change=r.paid)
+        # charges already taken off `amount_was`: taking one of them back has to raise it too (D-142)
+        before = tuple(x.id for x in budget.rows if x.charge is not None and x.charge.from_row == row_id)
+        r = replace(r, amount_was=r.amount, paid_at_change=r.paid, charges_at_change=before)
     return _put(budget, replace(r, amount=now, overridden=True))
 
 
@@ -325,8 +327,9 @@ def mark_done(budget: Budget, row_id: str, on: date) -> Budget:
 
 
 def undo_change(budget: Budget, row_id: str) -> Budget:
-    """Undo Remove or Already paid (back to open), or Change (back to the earlier amount, minus partial payments made
-    since). A row cleared against a bank posting is not undone here; undo the reconciliation instead."""
+    """Undo Remove or Already paid (back to open), or Change (back to the earlier amount, minus partial payments and
+    card charges made since; D-142). A row cleared against a bank posting is not undone here; undo the
+    reconciliation instead."""
     r = _find(budget, row_id)
     if any(x.charge is not None and x.charge.from_row == row_id and x.state is RowState.OPEN for x in budget.rows):
         raise ValueError('part of this row is charged to a card: undo those charges first (D-119)')
@@ -336,8 +339,19 @@ def undo_change(budget: Budget, row_id: str) -> Budget:
         return _put(budget, replace(r, state=RowState.OPEN, cleared_on=None))
     if r.state is RowState.OPEN and r.amount_was is not None:
         paid_since = r.paid - r.paid_at_change
+        before = r.charges_at_change
+        since = [x for x in budget.rows if before is not None and x.charge is not None
+                 and x.charge.from_row == row_id and x.id not in before]
         restored = r.amount_was - _sign(r.kind, paid_since)
-        return _put(budget, replace(r, amount=restored, amount_was=None, paid_at_change=0))
+        r = replace(r, amount_was=None, paid_at_change=0, charges_at_change=None)
+        # charges since the Change that the card's credit or a card payment has paid still stand
+        if since:
+            restored -= sum(x.charge.took for x in since if x.charge is not None)
+            if restored < 0:
+                raise ValueError('more than the earlier amount is charged to a card: change the amount instead')
+            if restored == 0:                       # used up by them: "on card", as when charged in full
+                r = replace(r, state=RowState.CLEARED, cleared_on=max(x.order_date for x in since))
+        return _put(budget, replace(r, amount=restored))
     raise ValueError('nothing to undo on this row')
 
 

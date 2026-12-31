@@ -553,7 +553,9 @@ def _ledger_row(r: Mapping[str, Any]) -> LedgerRow:
         status_override=Status(r['status']) if r.get('status') else None,
         amount_was=_opt_cents(r.get('amount_was')), overridden=bool(r.get('overridden', False)), card=r.get('card'),
         paid=_cents(r.get('paid', 0)), paid_txn_ids=tuple(r.get('paid_txns') or ()),
-        paid_at_change=_cents(r.get('paid_at_change', 0)), cleared_txn_id=r.get('cleared_txn'),
+        paid_at_change=_cents(r.get('paid_at_change', 0)),
+        charges_at_change=None if r.get('charges_at_change') is None
+        else tuple(r['charges_at_change']), cleared_txn_id=r.get('cleared_txn'),
         cleared_on=_d(r.get('cleared_on')), note=r.get('note') or '', labels=_labels(r.get('labels'), r['name']),
         charge=_row_charge(r.get('charge')), hold=bool(r.get('hold', False)), hold_by=_d(r.get('hold_by')))
 
@@ -828,6 +830,7 @@ def _row_doc(r: LedgerRow) -> dict[str, object]:
         'amount_was': None if r.amount_was is None else _m(r.amount_was), 'overridden': r.overridden,
         'card': r.card, 'paid': _m(r.paid), 'paid_txns': list(r.paid_txn_ids), 'paid_at_change': _m(r.paid_at_change),
         'cleared_txn': r.cleared_txn_id, 'cleared_on': r.cleared_on.isoformat() if r.cleared_on else None,
+        **({'charges_at_change': list(r.charges_at_change)} if r.charges_at_change is not None else {}),
         'note': r.note, **({'labels': list(r.labels)} if r.labels else {}),
         **({'charge': {'from': r.charge.from_row, 'by': r.charge.by, 'took': _m(r.charge.took),
                                 **({'auto': True} if r.charge.auto else {})}} if r.charge else {}),

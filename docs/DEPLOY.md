@@ -246,6 +246,14 @@ admin presses **Reset 2FA** next to them on the Admin page, or run
 `docker compose exec app hbudget disable-2fa USERNAME`; they then sign in with the password and set it up
 again. Access tokens for the API are separate and do not ask for a code.
 
+**Passkeys.** Each user can add one under **Account > Passkeys** and then sign in with a fingerprint, face or screen lock; the
+password keeps working. Browsers allow passkeys only over HTTPS with a certificate the device trusts, and only at a name such
+as `budget.example.com`, never at an IP address. Behind a proxy, pass the `Host` and `X-Forwarded-Proto` headers on (as
+below) or set `HBUDGET_PUBLIC_URL` to the https address. A passkey belongs to that name: if it changes, add them again. A lost
+device: remove its passkey under Account, or an admin presses **Remove passkeys** on the Admin page, or run
+`docker compose exec app hbudget remove-passkeys USERNAME`. Resetting a password from the Admin page or the command line
+removes that user's passkeys too.
+
 ### On your home network (plain HTTP)
 
 For a machine on a home network you trust (for example a Proxmox LXC), set in `.env`, using the

@@ -29,8 +29,8 @@ and 16). Offline stays the default; Plaid is something a household **chooses to 
 | Content-Security-Policy | unchanged | unchanged everywhere except `/h/{hid}/connections` and `/plaid/oauth` |
 | Secrets stored | none beyond the session key | Plaid access tokens, sealed |
 
-Offline is exactly what it was before. With Plaid off, `hbudget.io.plaid` and `cryptography` are never imported
-and no Plaid route exists (a test checks this in a fresh process). The whole test suite runs with a socket guard
+Offline is exactly what it was before. With Plaid off, `hbudget.io.plaid` is never imported and
+no Plaid route exists (a test checks this in a fresh process); `cryptography` is loaded only for reminders and passkeys. The whole test suite runs with a socket guard
 that fails any connection off the machine.
 
 ### Turning it on (two switches)
