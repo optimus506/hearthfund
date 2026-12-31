@@ -138,7 +138,7 @@ In rough order. Open an issue to argue for a different one.
 - [ ] **Other currencies and formats**: a currency symbol and number and date formats per household (1.0 is US
       dollars and US formats only)
 - [ ] **More starter rule packs**: other countries, and packs shared by households
-- [ ] **Sign-in with passkeys**
+- [x] **Sign-in with passkeys**, optional, under Account (D-143)
 - [x] **Bill-due reminders** by phone notification, e-mail or Discord (off by default: the app makes no outbound
       calls; D-131)
 - [x] **Themes**: built-in looks, a maker with a live preview, and theme files to share (D-135)

@@ -328,7 +328,7 @@ _TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     'ledger_rows': (('id',), ('id', 'series_id', 'name', 'kind', 'amount', 'due_date', 'nominal_date', 'order_date',
                               'seq', 'state', 'status_override', 'amount_was', 'overridden', 'card', 'paid',
                               'paid_txn_ids_json', 'paid_at_change', 'cleared_txn_id', 'cleared_on', 'note',
-                              'labels_json', 'charge_json', 'hold', 'hold_by')),
+                              'labels_json', 'charge_json', 'hold', 'hold_by', 'charges_at_change_json')),
     'payee_rules': (('id',), ('id', 'position', 'name', 'kind', 'contains_json', 'regex', 'direction', 'min_amount',
                               'max_amount', 'targets_json', 'card', 'note')),
     'accounts': (('id',), ('id', 'position', 'name', 'kind', 'balance', 'apr_bp', 'payment', 'minimum', 'credit_limit',
@@ -365,7 +365,9 @@ def _row_rec(r: LedgerRow) -> dict[str, Any]:
             'charge_json': _j({'from': r.charge.from_row, 'by': r.charge.by, 'took': r.charge.took,
                                **({'auto': True} if r.charge.auto else {})}) if r.charge
             else None,
-            'hold': int(r.hold), 'hold_by': _iso(r.hold_by)}
+            'hold': int(r.hold), 'hold_by': _iso(r.hold_by),
+            'charges_at_change_json': None if r.charges_at_change is None
+            else _j(list(r.charges_at_change))}
 
 
 def _charge(r: Any) -> Charge | None:
@@ -388,6 +390,15 @@ def _hold(r: Any) -> dict[str, Any]:
         return {}
 
 
+def _charges_at_change(r: Any) -> tuple[str, ...] | None:
+    """The charges made before a row's Change (D-142); None when not recorded (before migration 0036)."""
+    try:
+        raw = r['charges_at_change_json']
+    except (KeyError, IndexError):
+        return None
+    return tuple(str(x) for x in _loads(raw)) if raw else None
+
+
 row_rec = _row_rec      # a row as plain values (the reconciliation keeps them to undo it)
 
 
@@ -400,7 +411,8 @@ def row_from(r: Any) -> LedgerRow:     # a sqlite3.Row or a row_rec dict
         overridden=bool(r['overridden']), card=r['card'], paid=r['paid'],
         paid_txn_ids=tuple(str(x) for x in _loads(r['paid_txn_ids_json'])), paid_at_change=r['paid_at_change'],
         cleared_txn_id=r['cleared_txn_id'], cleared_on=_d(r['cleared_on']), note=r['note'],
-        labels=tuple(str(x) for x in _loads(r['labels_json'])), charge=_charge(r), **_hold(r))
+        labels=tuple(str(x) for x in _loads(r['labels_json'])), charge=_charge(r),
+        charges_at_change=_charges_at_change(r), **_hold(r))
 
 
 def _rule_rec(r: PayeeRule, pos: int) -> dict[str, Any]:

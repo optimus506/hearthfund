@@ -1374,6 +1374,15 @@
         "paid_at_change": {
           "$ref": "#/$defs/money"
         },
+        "charges_at_change": {
+          "type": "array",
+          "description": "Ids of the card charges already taken off this row when its amount was changed; empty when there were none (D-142).",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
         "nominal": {
           "oneOf": [
             {

@@ -208,6 +208,8 @@ class LedgerRow:
     paid: Cents = 0
     paid_txn_ids: tuple[str, ...] = ()
     paid_at_change: Cents = 0
+    # card charges already taken off it when Change set amount_was (D-142); None: no Change, or not recorded
+    charges_at_change: tuple[str, ...] | None = None
     cleared_txn_id: str | None = None
     cleared_on: date | None = None
     note: str = ''

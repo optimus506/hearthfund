@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card" aria-labelledby="h-pk">
+  <h2 id="h-pk">Passkeys</h2>
+  <p>Sign in with your fingerprint, face or screen lock instead of your password. The passkey stays on your device or in your password manager; this server only keeps the half that checks it. {% if two_factor %}Your password and codes keep{% else %}Your password keeps{% endif %} working.</p>
+  <div id="pkMsg" class="msg" role="status" hidden></div>
+  {% if passkeys %}
+  <div class="list" id="pkList">{% for k in passkeys %}<div class="item"><span><b>{{ k.name }}</b><br><span class="muted small">Added {{ k.created_at[:10] }} · {% if k.last_used_at %}last used {{ k.last_used_at[:10] }}{% else %}not used yet{% endif %}{% if k.rp_id != site %} · only works at {{ k.rp_id }}{% endif %}</span></span>
+    <button class="btn" type="button" data-remove="{{ k.id }}" aria-label="Remove {{ k.name }}">Remove</button></div>{% endfor %}</div>
+  <p class="muted small">Removing one here stops it from signing in. Delete it on the device too, so it is no longer offered.</p>
+  {% else %}<p class="muted">You have no passkeys yet.</p>{% endif %}
+  {% if must_change %}<p class="verdict warn"><b>Choose your own password first.</b> <a href="/account">Go to Account</a></p>
+  {% elif not site %}<p class="verdict warn"><b>Passkeys cannot be used at this address.</b> {{ not_here }}</p>
+  {% else %}
+  <h3>Add a passkey</h3>
+  <form id="pkForm" class="field">
+    <label for="pkName">Name, so you know which is which</label><input id="pkName" maxlength="60" autocomplete="off" placeholder="My phone">
+    <label for="pkPass">Your password</label><input id="pkPass" type="password" autocomplete="current-password" required maxlength="256">
+    <div><button class="btn primary" type="submit">Add a passkey</button></div>
+  </form>
+  <p class="muted small">It works only at {{ site }}: if the address of this app changes, add your passkeys again.</p>
+  {% endif %}
+  <p class="small"><a href="/account">Back to Account</a></p>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ static }}/js/passkeys.js"></script>{% endblock %}

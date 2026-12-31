@@ -9,6 +9,22 @@ tracker; those issues are not public, and the public tracker numbers its issues 
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-31
+
+### Added
+- **Sign in with a passkey**: your fingerprint, face or screen lock instead of the password. Optional, for each person, under
+  Account > Passkeys; the password keeps working. It asks for no code, since the device and your fingerprint, face or
+  PIN are two steps in one. It needs HTTPS and a name in the address bar, not an IP address. Lost a device? Remove it under
+  Account, or an admin can on the Admin page, or on the server with `hbudget remove-passkeys USERNAME`. When an admin
+  resets someone's password, their passkeys are removed too (D-143).
+
+### Fixed
+- **Undoing a change of amount no longer loses money charged to a card earlier.** Charge part of a row to a card, change the
+  rest, take the charge back, then Undo: the row came back without the charged part, so the forecast was too high.
+  Rows changed before this update keep the old behavior until they are changed again (D-142).
+- **Undoing a change of amount keeps a card charge made after it** when the card's credit or a card payment has already paid
+  that charge. The row came back at its full amount, so the charge was counted twice (D-142).
+
 ## 1.9.3 - 2026-12-25
 
 ### Added

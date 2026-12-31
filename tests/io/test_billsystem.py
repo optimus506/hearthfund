@@ -218,6 +218,8 @@ def test_full_backup_round_trip(fmt: str) -> None:
     from hbudget.core.models import Charge
     rows = list(b.rows)                                   # a card-bucket item (D-119) survives the round trip
     rows[7] = replace(rows[7], card='rewards', charge=Charge(rows[8].id, 'sam', 1234))
+    rows[8] = replace(rows[8], amount_was=rows[8].amount, charges_at_change=(rows[7].id,))      # (D-142)
+    rows[9] = replace(rows[9], amount_was=rows[9].amount, charges_at_change=())
     b = replace(b, rows=tuple(rows))
     # holds (D-127) too, with and without a latest date
     from hbudget.core.ledger import add_row

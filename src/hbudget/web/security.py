@@ -26,12 +26,13 @@ SESSION_COOKIE = 'hb_session'
 SECURE_SESSION_COOKIE = '__Host-hb_session'
 PRE_CSRF_COOKIE = 'hb_csrf_pre'
 TWO_FACTOR_COOKIE = 'hb_2fa'          # between the password and the code; sent to /login only (D-095)
+PASSKEY_COOKIE = 'hb_passkey'           # a passkey sign-in begun; sent to /login only (D-143)
 CSRF_HEADER = 'x-csrf-token'
 BEARER_PATHS = ('/api/v1/', '/mcp')   # routes that take only an access token (routes/api_v1.py, mcp.py)
 CSRF_FIELD = 'csrf_token'
 CSRF_ERROR = {'error': 'csrf', 'message': 'Missing or expired security token. Reload the page.'}
 UNSAFE = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
-PRE_SESSION_PATHS = frozenset({'/login', '/login/code', '/setup'})
+PRE_SESSION_PATHS = frozenset({'/login', '/login/code', '/login/passkey/start', '/login/passkey/finish', '/setup'})
 MAX_FORM_BYTES = 64 * 1024
 MAX_JSON_BYTES = 1024 * 1024
 

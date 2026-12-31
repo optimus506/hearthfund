@@ -205,6 +205,7 @@ class LedgerRow:
                                      # generated; set per row for imported rows without a series)
     paid: Cents = 0                  # partial payments already taken off `amount` by "reduce" (magnitude, >= 0)
     paid_txn_ids: tuple[str, ...] = ()
+    charges_at_change: tuple[str, ...] | None = None   # card charges made before Change set amount_was (D-142)
     paid_at_change: Cents = 0        # `paid` when Change set amount_was (so Undo keeps later partial payments)
     cleared_txn_id: str | None = None
     cleared_on: date | None = None
@@ -421,9 +422,9 @@ Row edits (all return a new `Budget`; all keep the row so it can be undone):
 
 | Function | Effect |
 |---|---|
-| `change_amount(budget, row_id, new_amount)` | `amount_was = old` and `paid_at_change = paid` (only if `amount_was` is not already set), `amount = new`, `overridden = True` |
+| `change_amount(budget, row_id, new_amount)` | `amount_was = old`, `paid_at_change = paid` and `charges_at_change` = the ids of its card charges so far (only if `amount_was` is not already set), `amount = new`, `overridden = True` |
 | `remove_row(budget, row_id)` | `state = REMOVED` (amount kept) |
-| `undo_change(budget, row_id)` | removed -> open; changed -> `amount = amount_was - (paid - paid_at_change)`, `amount_was = None`. Partial payments made after the change stay taken off; Undo never gives back money already paid |
+| `undo_change(budget, row_id)` | removed -> open; changed -> `amount = amount_was - (paid - paid_at_change)`, less what card charges made after the Change took (D-142), `amount_was = None`. Partial payments made after the change stay taken off; Undo never gives back money already paid |
 | `mark_status(budget, row_id, status \| None)` | `status_override` (None = back to the series default) |
 | `add_row(budget, row_id, name, kind, amount, due, *, card=None, order_after: str \| None = None)` | one-off row with a caller-supplied id; `order_after` places it right after that row (same order_date, seq + 1, later rows on the date shift up) |
 | `move_row(budget, row_id, after_row_id)` | changes `order_date`/`seq` so the row follows `after_row_id` and sets `overridden = True`; requires the new `order_date >= due_date`, else `ValueError` |
@@ -1222,7 +1223,7 @@ it: `charge(budget, row_id, card, amount, on=, by=, item_id=)` adds a bucket ite
 with `card`, `due_date = order_date = on` and `charge = Charge(row_id, by, took)`, and takes `took = min(amount,
 row.amount)` off the row (overridden; at 0 the row is cleared with no bank line, shown "on card"). More than the
 row puts the real amount in the item. `uncharge` removes an open item and puts `took` back (reopening a row it had
-used up); an item a card payment cleared is undone with that reconciliation. Change, Remove and Undo refuse an
+used up); a charge named in the row's `charges_at_change` goes back on `amount_was` too (D-142); an item a card payment cleared is undone with that reconciliation. Change, Remove and Undo refuse an
 item, and Undo refuses a row with open items. `buckets(budget, today)` lists per card the items charged by hand
 and, as automatic items, open card rows on autopay that are due; `is_item` says which rows those are. Every item
 is an open row, so the forecast counts it against checking (its order date is past) until a card payment clears
@@ -1323,7 +1324,7 @@ series(household_id FK, id, name, kind, amount, schedule_json, funded_by, status
        cycle_amounts_json, active, notes, position, generated_through, PK(household_id, id))
 ledger_rows(household_id FK, id, series_id, name, kind, amount, due_date, nominal_date, order_date, seq, state, status_override,
             amount_was, overridden, card, paid, paid_txn_ids_json, paid_at_change, cleared_txn_id, cleared_on, note,
-            PK(household_id, id))
+            charges_at_change_json, PK(household_id, id))
             INDEX(household_id, order_date, seq)
 payee_rules(household_id, id, position, name, kind, contains_json, regex, direction, min_amount, max_amount,
             targets_json, card, note, PK(household_id, id))
@@ -1578,6 +1579,14 @@ next 8 weeks) are hidden behind "Show more".
   `POST /api/admin/users/{id}/2fa/reset` (not for the admin's own account) and `hbudget disable-2fa`. With
   `HBUDGET_REQUIRE_2FA=1` a signed-in user without it is sent to `/account/2fa` from every page and gets
   `403 two_factor_required` from the session API. Bearer tokens and `/mcp` are not affected.
+- **Passkeys (D-143, optional per user):** migration 0037 adds `passkeys` (credential id, public key, `rp_id`, name, counter),
+  `passkey_challenges` (hashed token, state, 5 minutes, used once) and `users.passkey_handle` (random). `db/passkeys.py` is the
+  storage, `web/passkeys.py` the checks with `fido2` (imported when used), `routes/passkeys.py` the routes,
+  `static/js/webauthn.js` the browser side. `passkeys.site(request)` is the host name they belong to, or None where browsers
+  refuse them (plain HTTP except localhost, IP addresses). Adding: `POST /account/passkeys/start` (password, and
+  `second_factor`) then `/finish`, tied to the session. Signing in: `POST /login/passkey/start` sets the cookie `hb_passkey`
+  (HttpOnly, SameSite=Strict, path `/login`), `/finish` checks the answer and creates the session. Failures use the back-off
+  under an empty username, per address. `users.set_password` without `keep_token` (a reset) deletes them.
 - **Dev mode:** `HBUDGET_DEV=1` refuses to start unless the bind host is a loopback address.
 - Errors never show stack traces outside dev mode; logs never contain descriptions or amounts at INFO level.
 
@@ -1588,6 +1597,7 @@ hbudget serve [--host 127.0.0.1 --port 8080]          run the server (the contai
 hbudget migrate                                       apply migrations (also done at start-up)
 hbudget create-admin USERNAME                         prompts for the password; works only while no user exists, unless --reset-password
 hbudget disable-2fa USERNAME                          turn off a user's two-factor sign-in (lost phone); signs them out
+hbudget remove-passkeys USERNAME                      remove a user's passkeys (lost device); signs them out
 hbudget demo [--household NAME]                       create a household with the fake demo data
 hbudget import-bills FILE [--household ID] [--replace] [--dry-run]
 hbudget import-workbook FILE --profile NAME|--mapping JSON [--household ID] [--dry-run]

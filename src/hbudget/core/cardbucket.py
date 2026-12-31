@@ -218,7 +218,8 @@ def charge_expected(budget: Budget, item_id: str, card: str, amount: Cents, *, o
 
 def uncharge(budget: Budget, item_id: str) -> Budget:
     """Undo one card charge: the item leaves the bucket and what it took goes back on its row, which opens again
-    if the charge had used it up. An item a card payment has already cleared is undone with that reconciliation."""
+    if the charge had used it up. A charge from before the row's Change goes back on the amount Undo restores as well
+    (D-142). An item a card payment has already cleared is undone with that reconciliation."""
     item = _find(budget, item_id)
     if item.charge is None:
         raise ValueError('This row is not a card charge.')
@@ -232,6 +233,9 @@ def uncharge(budget: Budget, item_id: str) -> Budget:
             continue
         if x.id == item.charge.from_row:
             back = x.amount + item.charge.took
+            if x.amount_was is not None and x.charges_at_change and item_id in x.charges_at_change:
+                x = replace(x, amount_was=x.amount_was + item.charge.took,
+                            charges_at_change=tuple(i for i in x.charges_at_change if i != item_id))
             x = (replace(x, amount=back, state=RowState.OPEN, cleared_on=None)
                  if x.state is RowState.CLEARED and x.cleared_txn_id is None else replace(x, amount=back))
         rows.append(x)

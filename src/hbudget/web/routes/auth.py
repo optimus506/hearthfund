@@ -11,7 +11,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from hbudget import SOURCE_URL, demo, releasenotes
 from hbudget.core import qr, totp
-from hbudget.db import repo, twofactor, users
+from hbudget.db import passkeys, repo, twofactor, users
+from hbudget.web import passkeys as webauthn
 from hbudget.web.app import SETUP_HASH_KEY, SETUP_TOKEN_FILE
 from hbudget.web.deps import (
     ApiError,
@@ -52,6 +53,13 @@ def _pre_token(request: Request) -> str:
     return request.cookies.get(PRE_CSRF_COOKIE) or new_token()
 
 
+def _login_page(request: Request, conn: sqlite3.Connection, tok: str, status: int = 200, **kw: Any) -> HTMLResponse:
+    # the passkey button only where one could work: nobody is offered what they cannot use
+    rp = webauthn.site(request)
+    return _render(request, 'login.html', {'title': 'Sign in', 'csrf': tok, **kw,
+                                           'passkeys': rp is not None and passkeys.any_for(conn, rp)}, status)
+
+
 def _sign_in(request: Request, conn: sqlite3.Connection, user_id: int, response: Response) -> None:
     s = settings_of(request)
     token, _ = users.create_session(conn, user_id, user_agent=request.headers.get('user-agent', ''),
@@ -70,7 +78,7 @@ def login_page(request: Request, conn: Conn) -> Response:
     if not users.user_count(conn):
         return RedirectResponse('/setup', status_code=303)
     tok = _pre_token(request)
-    resp = _render(request, 'login.html', {'title': 'Sign in', 'csrf': tok})
+    resp = _login_page(request, conn, tok)
     _pre_csrf(request, resp, tok)
     return resp
 
@@ -83,8 +91,7 @@ async def login(request: Request, conn: Conn, username: Annotated[str, Form(max_
     tok = _pre_token(request)
 
     def again(error: str, status: int, headers: dict[str, str] | None = None) -> Response:
-        resp = _render(request, 'login.html', {'title': 'Sign in', 'csrf': tok, 'error': error, 'username': name},
-                       status)
+        resp = _login_page(request, conn, tok, status, error=error, username=name)
         for k, v in (headers or {}).items():
             resp.headers[k] = v
         return resp
@@ -303,6 +310,7 @@ def account_page(request: Request, conn: Conn, auth: CurrentAuth) -> Response:
     ctx = page_context(request, conn, auth, title='Account', page_data={'csrf': auth.csrf})
     ctx['households'] = hh
     ctx['two_factor'] = auth.user.two_factor
+    ctx['passkey_count'] = len(passkeys.mine(conn, auth.user.id))
     ctx['must_change'] = auth.user.must_change
     return _render(request, 'account.html', ctx)
 
@@ -318,6 +326,7 @@ async def change_password(request: Request, conn: Conn, auth: CurrentAuth,
         ctx = page_context(request, conn, auth, title='Account', page_data={'csrf': auth.csrf}, **kw)
         ctx['households'] = hh
         ctx['two_factor'] = auth.user.two_factor
+        ctx['passkey_count'] = len(passkeys.mine(conn, auth.user.id))
         ctx['must_change'] = auth.user.must_change and not changed
         resp = _render(request, 'account.html', ctx, status or (400 if 'error' in kw else 200))
         for k, v in (headers or {}).items():

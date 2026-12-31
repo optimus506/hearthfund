@@ -20,6 +20,7 @@ dependencies = [
   "jsonschema>=4.23",
   "cryptography>=43",   # seals Plaid access tokens (docs/PLAID.md); used only when HBUDGET_PLAID is on
   "pypdf>=7.2",         # reads the text of an investment statement PDF (D-110); no rendering, no scripts
+  "fido2>=2.3,<3",      # checks passkey signatures (D-143); used only when someone adds or uses a passkey
 ]
 
 [project.optional-dependencies]
